@@ -18,7 +18,7 @@ line) against a gPTP-enabled STM32 (ST OUI 00:80:E1) on a direct
 
 Build: `bench/arty/build.sh` → 3,726 LUT total (engine 2,944), 1.5 BRAM
 tiles, WNS +0.375 ns, zero critical warnings, part xc7a100tcsg324-1.
-Load: `openFPGALoader -b arty --ftdi-serial 210319AFEED0 bench_arty.bit`;
+Load: `openFPGALoader -b arty --ftdi-serial <serial> bench_arty.bit`;
 truth line on the FT2232's channel B at 115200.
 
 ## The wire truth (verbatim UART)
