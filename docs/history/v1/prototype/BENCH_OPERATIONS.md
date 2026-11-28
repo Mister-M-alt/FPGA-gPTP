@@ -49,9 +49,11 @@ openFPGALoader -b arty work/bench_arty_clean.bit
 115200-8N1, TX-only report once per second, plus an RX tuner (§3).
 
 ```
-S=1A G=3CC0C6FFFEFE0210 P=3CC0C6FFFEFE0210 A=0000F6F820436AF8 F=0D
+S=1A G=xxxxxxFFFExxxxxx P=xxxxxxFFFExxxxxx A=0000F6F820436AF8 F=0D
 D=00000018 O=FFFFFFFE R=9A5C C=0000 Q=0079 E=0000 T=59AC Y=00000000
 ```
+
+`xxxxxx` marks the switch's vendor and unit bits, redacted.
 
 | field | width | meaning |
 |---|---|---|
