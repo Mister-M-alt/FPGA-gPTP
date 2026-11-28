@@ -177,7 +177,7 @@ sawtooth should collapse to crystal-level ppm our PI can null.
 
 ## The lock — 2026-08-15, end of day
 
-The AVB switch (3C:C0:C6, p1=246) took the domain, the clean
+The AVB switch (p1=246) took the domain, the clean
 spec-threshold bitstream went on the bare 5 ns link, and after two
 same-day µcode fixes the switch exposed (the same-GM integrator reset;
 the negative-quantization clamp) the servo delivered the number this

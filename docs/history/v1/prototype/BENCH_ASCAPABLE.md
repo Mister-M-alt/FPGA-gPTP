@@ -23,9 +23,11 @@ The `T=` (TX frames/s) arithmetic is what tells the truth below.
 
 ```
 S=02 ... F=04 D=00000000 ... R=0007 Q=0007 T=0001
-S=03 G=0280E1FFFE6F14AB P=0280E1FFFE6F14AB A=0025F8F8FE436AF8 F=05 D=2FD ...
+S=03 G=0280E1FFFExxxxxx P=0280E1FFFExxxxxx A=0025F8F8FE436AF8 F=05 D=2FD ...
 S=04 ... F=05 D=2FD R=+4/s T=+14/s        (steady for the full 60 s)
 ```
+
+`xxxxxx` marks the peer board's unit bits, redacted. The vendor prefix stays.
 
 1. **asCapable rises exactly per the ladder** (F=04 before any
    announce business): the first pdelay exchange completes, the next

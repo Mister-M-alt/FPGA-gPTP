@@ -27,14 +27,16 @@ truth line on the FT2232's channel B at 115200.
 seconds), steady state:
 
 ```
-S=0A G=0280E1FFFE6F14AB P=0280E1FFFE6F14AB F=01 D=000002A3 O=00000000 R=0020 C=0000 Q=0000 E=0000 T=0019
+S=0A G=0280E1FFFExxxxxx P=0280E1FFFExxxxxx F=01 D=000002A3 O=00000000 R=0020 C=0000 Q=0000 E=0000 T=0019
 ...
-S=1F G=0280E1FFFE6F14AB P=0280E1FFFE6F14AB F=01 D=000002AD O=00000000 R=0074 C=0000 Q=0000 E=0000 T=0058
+S=1F G=0280E1FFFExxxxxx P=0280E1FFFExxxxxx F=01 D=000002AD O=00000000 R=0074 C=0000 Q=0000 E=0000 T=0058
 ```
+
+`xxxxxx` marks the peer board's unit bits, redacted. The vendor prefix stays.
 
 | field | meaning | verdict |
 |---|---|---|
-| G = P = 0280E1FFFE6F14AB | GM + parent adopted from the STM32's real Announce (its MAC as EUI-64) | **announce receive + adopt WORKS** |
+| G = P = 0280E1FFFExxxxxx | GM + parent adopted from the STM32's real Announce (its MAC as EUI-64) | **announce receive + adopt WORKS** |
 | F = 01 | gm_present | held for the whole run |
 | D = 0x2A3…0x2B7 | meanLinkDelay 675…695 ns, re-measured every second | **the full four-timestamp Pdelay exchange WORKS both ways**: our Req out, its Resp + Resp_FU in, µcode math right; ±10 ns second-to-second scatter; the absolute value carries the uncompensated PHY/MII ingress+egress latencies |
 | R +4/s, C = 0, Q = 0 | its announce (1/s) + pdelay traffic, zero CRC errors, zero parser drops | RX gasket + CRC residue convention correct |

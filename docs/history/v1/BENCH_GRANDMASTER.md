@@ -21,8 +21,10 @@ against the STM32 on the direct Arty link.
 ## Build 1 — equal vectors, identity tiebreak (default p1=248)
 
 ```
-S=04 G=0280E1FFFE6F14AB P=0280E1FFFE6F14AB A=0025F8F8FE436AF8 F=01 D=2C6 ...
+S=04 G=0280E1FFFExxxxxx P=0280E1FFFExxxxxx A=0025F8F8FE436AF8 F=01 D=2C6 ...
 ```
+
+`xxxxxx` marks the peer board's unit bits, redacted. The vendor prefix stays.
 
 The new A= field shows the STM32's announced vector verbatim: utc 37,
 priority1 248, clockQuality 0xF8FE436A, priority2 248 — byte-identical to
