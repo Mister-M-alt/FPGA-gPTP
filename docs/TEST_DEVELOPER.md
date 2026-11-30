@@ -233,6 +233,10 @@ Values here come from the [protocol constants](INTEGRATION.md#protocol-constants
 - Defers to better grandmasters whatever their path count or head.
 - Publishes the received head at entry 0.
 - Keeps the previous path when no TLV arrives.
+- Adopts after Announces cut to 67 or 68 octets (#116).
+- Plants a missed release for each cut length.
+- Keeps a queued owner's context past a chaser.
+- Plants a release armed at every frame's EOF.
 - Removes each Announce disqualification in its own mutant.
 - Ends every committed peer path with thisClock.
 - Rejects tied-low and early-clear slew indications.
