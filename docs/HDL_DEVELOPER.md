@@ -55,6 +55,8 @@ Announce uses one frozen context.
 
 Chasing Announces become counted drops.
 
+A refused owner frees the context three clocks after EOF.
+
 Other event types may continue.
 
 ### Receive timing
