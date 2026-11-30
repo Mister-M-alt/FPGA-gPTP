@@ -63,6 +63,8 @@ It frees the context three clocks after EOF (#116).
 
 A chasing Announce never frees it.
 
+A one-octet frame can free the context early (#118).
+
 ### Receive timing
 
 ![Accepted receive event timing](diagrams/wavedrom/rx_accept.png)

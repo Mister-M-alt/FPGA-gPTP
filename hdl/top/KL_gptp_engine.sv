@@ -328,23 +328,32 @@ module KL_gptp_engine
         ann_frame_capture_r <= !ann_ctx_busy_r;
       //! Preserve the completed frame's qualification across a zero-gap
       //! successor SOF. The parser presents its event two clocks after EOF.
-      //! Every captured frame arms the release countdown at its EOF, reserved
-      //! or not (#116). The reservation is the frame's word-8 write, one
-      //! clock after its priority2 octet (frame octet 66), so a frame cut to
-      //! 67 octets reserves one clock after its EOF, and one cut to 68 octets
-      //! on its EOF clock. The parser refuses both and no event follows, so
-      //! only this countdown can release them; a context left reserved would
-      //! drop every later Announce, and BMCA would never adopt a better
-      //! master (802.1AS-2011 10.3.10.2.1, 10.3.11). A captured frame found
-      //! the context free at its SOF, so if it reserved nothing its release
-      //! finds the context still free: the next frame's word-8 write comes no
-      //! sooner than 67 clocks after its SOF. A chaser, a frame that started
-      //! while the context was owned, must not arm at all: the owner may
-      //! still wait in the queue behind a stalled dispatch, and a release
-      //! three clocks after the chaser's EOF would let the next Announce be
-      //! captured over the owner's frozen context and commit as well.
       if (rx_valid_i && rx_eof_i) begin
         ann_event_capture_r <= ann_frame_capture_r;
+        //! Every captured frame arms the release countdown at its EOF,
+        //! reserved or not (#116). The reservation is the frame's word-8
+        //! write, one clock after its priority2 octet (frame index 66), so a
+        //! frame cut to 67 octets reserves one clock after its EOF, and one
+        //! cut to 68 octets on its EOF clock. The parser refuses both and no
+        //! event follows, so only this countdown can release them; a context
+        //! left reserved would drop every later Announce, and BMCA would
+        //! never adopt a better master (802.1AS-2011 10.3.10.2.1, 10.3.11).
+        //! A captured frame found the context free at its SOF, so if it
+        //! reserved nothing its release finds the context still free: the
+        //! next frame's word-8 write comes no sooner than 67 clocks after its
+        //! SOF. A chaser, a frame that started while the context was owned,
+        //! must not arm: the owner may still wait in the queue behind a
+        //! stalled dispatch, and a release three clocks after the chaser's
+        //! EOF would let the next Announce be captured over the owner's
+        //! frozen context and commit as well.
+        //! Known exception (#118): a one-octet frame raises SOF and EOF on
+        //! one beat, and this arm reads the capture flag before the SOF
+        //! assignment above updates it, so it judges that frame by its
+        //! predecessor's flag. Arriving after an accepted Announce's event
+        //! and before its handler ends, such a frame therefore arms a release
+        //! of the context that Announce still owns. A parent that drops
+        //! frames shorter than 9 octets ahead of this face never presents
+        //! one.
         if (ann_frame_capture_r)
           ann_fin_wait_r <= 3'd3;
       end else if (ann_fin_wait_r != 3'd0) begin
