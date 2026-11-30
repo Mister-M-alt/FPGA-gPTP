@@ -234,6 +234,7 @@ Values here come from the [protocol constants](INTEGRATION.md#protocol-constants
 - Publishes the received head at entry 0.
 - Keeps the previous path when no TLV arrives.
 - Adopts after Announces cut to 67 or 68 octets (#116).
+- Plants a missed release for each cut length.
 - Removes each Announce disqualification in its own mutant.
 - Ends every committed peer path with thisClock.
 - Rejects tied-low and early-clear slew indications.
