@@ -92,6 +92,11 @@
 //         TLV keeps G1's path, with G1 at entry 0; from the parent an empty
 //         TLV publishes [thisClock] and a path headed elsewhere publishes
 //         that head at entry 0
+// 8q      #116: an Announce cut to 67 or 68 octets, at or just after its
+//         priority2 octet, is one parser drop that keeps nothing reserved:
+//         after each length alone, and after both, a better master's whole
+//         Announce is not dropped and is adopted (802.1AS-2011 10.3.10.2.1,
+//         10.3.11)
 // 10..12  slave sync path: offset, sync-ok verdict, the 125 ms
 //         Follow_Up and 375 ms sync receipt timeouts (Table 4.2); the
 //         first pair after asCapable, a link-up about 1 ms off, steps (#68).
@@ -436,6 +441,7 @@ class GptpEngineHarness {
     append_thisclock_to_each_received_path();
     defer_whatever_the_path_count();
     keep_the_previous_path_without_a_tlv();
+    adopt_after_an_announce_cut_at_its_priority_word();
     adopt_a_better_announce_and_hold_its_path();
     clamp_a_deep_path_and_take_a_parent_refresh();
     walk_past_an_unknown_tlv_to_a_later_path_trace();
@@ -1322,6 +1328,16 @@ class GptpEngineHarness {
                      uint16_t steps, uint64_t src,
                      const std::vector<uint64_t> &path, uint64_t rx_ts,
                      bool empty_tlv = false) {
+    send_frame(announce_frame(seq, p1, gmid, steps, src, path, empty_tlv).b,
+               rx_ts);
+    run_svc(6000);
+  }
+
+  //! The Announce send_announce sends, built and not sent
+  Frame announce_frame(uint16_t seq, uint8_t p1, uint64_t gmid,
+                       uint16_t steps, uint64_t src,
+                       const std::vector<uint64_t> &path,
+                       bool empty_tlv = false) {
     const bool has_tlv = !path.empty() || empty_tlv;
     uint16_t tlv = has_tlv ? static_cast<uint16_t>(4 + 8 * path.size()) : 0;
     Frame a = ptp(0xB, seq, 0, 0x0008, static_cast<uint16_t>(30 + tlv), src);
@@ -1334,8 +1350,7 @@ class GptpEngineHarness {
       a.u16(0x0008); a.u16(static_cast<uint16_t>(8 * path.size()));
       for (uint64_t hop : path) a.u64(hop);
     }
-    send_frame(a.b, rx_ts);
-    run_svc(6000);
+    return a;
   }
 
   uint64_t fld48(const std::vector<uint8_t> &f, size_t o) {
@@ -2932,6 +2947,55 @@ class GptpEngineHarness {
       snprintf(n, sizeof n, "%s: parser accepts", tag);
       expect(n, dut->dbg_rx_drop_o, d0);
     }
+  }
+
+  // ---- 8q: #116, an Announce cut at its priority word reserves nothing --
+  //! The parser writes an Announce's priority word, bank word 8, on the
+  //! clock after the priority2 octet, frame octet 66, and that write
+  //! reserves the engine's one frozen Announce context. A frame cut to 67
+  //! octets ends one clock before that write; one cut to 68 octets ends on
+  //! the same clock. Both are short of the 78 octets that a 64-octet
+  //! Announce (802.1AS-2011 Table 10-7) takes with its Ethernet header, so
+  //! the parser refuses them and raises no event. The context must still be
+  //! released: while it is held, the engine drops every Announce, and BMCA
+  //! never adopts a better master again (10.3.10.2.1, 10.3.11). Each case
+  //! starts from mastership, sends a better master's Announce cut to each of
+  //! its lengths and then whole, and ends with that master degraded, as
+  //! adopt_control's controls do.
+  void adopt_after_an_announce_cut_at_its_priority_word() {
+    const uint64_t GM_Q = 0x00F9F9FFFE000001ull;
+    adopt_after_cut_copies("#116 67 octets", 60, GM_Q, {67}, 9100000);
+    adopt_after_cut_copies("#116 68 octets", 62, GM_Q, {68}, 9300000);
+    adopt_after_cut_copies("#116 67 and 68 octets", 64, GM_Q, {67, 68},
+                           9500000);
+  }
+
+  //! One 8q case. The directly attached grandmaster `gm` announces with
+  //! priority1 1, which wins outright. Each copy cut to one of `cuts`
+  //! octets is one parser drop and runs no Announce handler, whose first
+  //! act is to publish the raw vector. Then the whole Announce must reach
+  //! the event queue and be adopted.
+  void adopt_after_cut_copies(const char *tag, uint16_t seq, uint64_t gm,
+                              const std::vector<size_t> &cuts, uint64_t rx) {
+    char n[96];
+    for (size_t len : cuts) {
+      Frame cut = announce_frame(seq, 1, gm, 0, gm, {gm});
+      cut.b.resize(len);
+      const uint16_t d0 = dut->dbg_rx_drop_o;
+      const uint64_t annq0 = dut->pub_annq_o;
+      send_frame(cut.b, rx);
+      run_svc(6000);
+      snprintf(n, sizeof n, "%s: the %zu-octet copy is one parser drop", tag,
+               len);
+      expect(n, dut->dbg_rx_drop_o, static_cast<uint16_t>(d0 + 1));
+      snprintf(n, sizeof n, "%s: the %zu-octet copy publishes no vector", tag,
+               len);
+      expect(n, dut->pub_annq_o, annq0);
+    }
+    const uint16_t e0 = dut->dbg_ev_drop_o;
+    adopt_control(tag, seq, gm, 0, gm, {gm}, rx);
+    snprintf(n, sizeof n, "%s: the engine drops no Announce", tag);
+    expect(n, dut->dbg_ev_drop_o, e0);
   }
 
   // ---- 9: better announce -> adopt, sync stops --------------------------
