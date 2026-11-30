@@ -335,9 +335,14 @@ module KL_gptp_engine
       //! on its EOF clock. The parser refuses both and no event follows, so
       //! only this countdown can release them; a context left reserved would
       //! drop every later Announce, and BMCA would never adopt a better
-      //! master (802.1AS-2011 10.3.10.2.1, 10.3.11). A frame that reserved
-      //! nothing releases a context that is already free: the next frame's
-      //! word-8 write comes no sooner than 67 clocks after its SOF.
+      //! master (802.1AS-2011 10.3.10.2.1, 10.3.11). A captured frame found
+      //! the context free at its SOF, so if it reserved nothing its release
+      //! finds the context still free: the next frame's word-8 write comes no
+      //! sooner than 67 clocks after its SOF. A chaser, a frame that started
+      //! while the context was owned, must not arm at all: the owner may
+      //! still wait in the queue behind a stalled dispatch, and a release
+      //! three clocks after the chaser's EOF would let the next Announce be
+      //! captured over the owner's frozen context and commit as well.
       if (rx_valid_i && rx_eof_i) begin
         ann_event_capture_r <= ann_frame_capture_r;
         if (ann_frame_capture_r)
