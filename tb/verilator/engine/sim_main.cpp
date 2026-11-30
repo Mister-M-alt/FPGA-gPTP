@@ -96,7 +96,9 @@
 //         priority2 octet, is one parser drop that keeps nothing reserved:
 //         after each length alone, and after both, a better master's whole
 //         Announce is not dropped and is adopted (802.1AS-2011 10.3.10.2.1,
-//         10.3.11)
+//         10.3.11). And a chaser releases nothing: behind an owner still
+//         queued, an Announce after the chaser and a gap is a counted drop
+//         that never commits, and only the owner is adopted
 // 10..12  slave sync path: offset, sync-ok verdict, the 125 ms
 //         Follow_Up and 375 ms sync receipt timeouts (Table 4.2); the
 //         first pair after asCapable, a link-up about 1 ms off, steps (#68).
@@ -442,6 +444,7 @@ class GptpEngineHarness {
     defer_whatever_the_path_count();
     keep_the_previous_path_without_a_tlv();
     adopt_after_an_announce_cut_at_its_priority_word();
+    hold_the_owner_s_context_past_a_chaser();
     adopt_a_better_announce_and_hold_its_path();
     clamp_a_deep_path_and_take_a_parent_refresh();
     walk_past_an_unknown_tlv_to_a_later_path_trace();
@@ -2996,6 +2999,52 @@ class GptpEngineHarness {
     adopt_control(tag, seq, gm, 0, gm, {gm}, rx);
     snprintf(n, sizeof n, "%s: the engine drops no Announce", tag);
     expect(n, dut->dbg_ev_drop_o, e0);
+  }
+
+  //! 8q's other side. Every captured frame arms the context release at its
+  //! EOF, so the capture flag is all that keeps a chaser, a frame that
+  //! started while the context was owned, from arming it too. A chaser's
+  //! release would free the context three clocks after its EOF while the
+  //! owner still waits in the queue, and the next Announce would then be
+  //! captured over the owner's frozen context and commit as well: the mixed
+  //! epoch the context exists to prevent (802.1AS-2011 10.3.10.2.1,
+  //! 10.3.11). From mastership, with dispatch stalled behind a Pdelay
+  //! response as in the overload phase, owner A is queued, chaser B follows
+  //! it at once, and Announce D follows B after a gap longer than that
+  //! countdown. Each comes from a different better master. Only A may be
+  //! adopted; B and D are both counted drops, and no commit names D's
+  //! grandmaster. A then degrades, as adopt_control's controls do.
+  void hold_the_owner_s_context_past_a_chaser() {
+    const uint64_t GM_A = 0x00FAFAFFFE00000Aull;
+    const uint64_t GM_B = 0x00FAFAFFFE00000Bull;
+    const uint64_t GM_D = 0x00FAFAFFFE00000Dull;
+    //! longer than the three-clock release countdown (ann_fin_wait_r)
+    constexpr uint64_t CHASER_GAP = 40;
+    const uint16_t evd0 = dut->dbg_ev_drop_o;
+    dut->tx_ready_i = 0;
+    Frame q = ptp(0x2, 0x6D6D, 0, 0x0000, 20, PEER_CID);
+    q.u64(0); q.u16(0); q.ts(0); q.b.resize(68);
+    send_frame(q.b, phc() + 100);
+    run(2000);  // response serializer is now non-idle and holds dispatch
+    enqueue_announce(66, 1, GM_A, 0, GM_A, {GM_A}, phc() + 200);
+    enqueue_announce(67, 1, GM_B, 0, GM_B, {GM_B}, phc() + 300);
+    run(CHASER_GAP);
+    enqueue_announce(68, 1, GM_D, 0, GM_D, {GM_D}, phc() + 400);
+    const size_t c0 = commit_snaps.size();
+    dut->tx_ready_i = 1;
+    run(30000);
+    expect("#116 a chaser, then a late Announce: both are counted drops",
+           dut->dbg_ev_drop_o, static_cast<uint16_t>(evd0 + 2));
+    expect("#116 a chaser, then a late Announce: the owner is adopted",
+           dut->pub_gm_id_o, GM_A);
+    bool d_committed = false;
+    for (size_t k = c0; k < commit_snaps.size(); k++)
+      d_committed |= commit_snaps[k].gm == GM_D;
+    expect("#116 a chaser, then a late Announce: the late one never commits",
+           d_committed, 0);
+    send_announce(69, 250, GM_A, 0, GM_A, {GM_A}, phc() + 500);
+    expect("#116 a chaser, then a late Announce: the degraded owner yields",
+           dut->pub_gm_id_o == OUR_CID && (dut->pub_flags_o & FL_AMGM), 1);
   }
 
   // ---- 9: better announce -> adopt, sync stops --------------------------
