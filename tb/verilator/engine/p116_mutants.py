@@ -8,9 +8,12 @@ octet 66). A frame cut to 67 octets ends one clock before that write, a
 frame cut to 68 octets on the same clock. The parser refuses both, so only
 the release countdown armed at the frame's EOF can free the context;
 otherwise every later Announce is dropped and BMCA never adopts a better
-master (802.1AS-2011 10.3.10.2.1, 10.3.11). Each control here lists, after
-its issue number, every named check it must fail. `mutants.py` runs them
-with the rest of the arm.
+master (802.1AS-2011 10.3.10.2.1, 10.3.11). The other side of the same
+condition is pinned too: a chaser, a frame that started while the context
+was owned, must not arm a release, or the next Announce is captured over an
+owner still queued and commits as well. Each control here lists, after its
+issue number, every named check it must fail. `mutants.py` runs them with
+the rest of the arm.
 
 The table lives in its own module so that the arm stays under the parent
 repository's module length ratchet. It is data only.
@@ -50,4 +53,11 @@ P116_MUTATIONS = [
      ARM, ARM.replace("if (ann_frame_capture_r)",
                       f"if (ann_frame_capture_r && !{W8})"),
      lost("68 octets")),
+    # over-release: a chaser's EOF arms the release too, so the late Announce
+    # behind it is captured over the queued owner's context and commits
+    ("the release countdown arms on every EOF", ENGINE,
+     ARM, ARM.replace("if (ann_frame_capture_r)", "if (1'b1)"),
+     " | ".join(f"#116 a chaser, then a late Announce: {check}" for check in (
+         "both are counted drops", "the owner is adopted",
+         "the late one never commits"))),
 ]
