@@ -2952,9 +2952,9 @@ class GptpEngineHarness {
     }
   }
 
-  // ---- 8q: #116, an Announce cut at its priority word reserves nothing --
+  // ---- 8q: #116, an Announce cut at its priority word keeps nothing reserved --
   //! The parser writes an Announce's priority word, bank word 8, on the
-  //! clock after the priority2 octet, frame octet 66, and that write
+  //! clock after the priority2 octet, frame index 66, and that write
   //! reserves the engine's one frozen Announce context. A frame cut to 67
   //! octets ends one clock before that write; one cut to 68 octets ends on
   //! the same clock. Both are short of the 78 octets that a 64-octet
@@ -3415,18 +3415,7 @@ class GptpEngineHarness {
                         uint16_t steps, uint64_t src,
                         const std::vector<uint64_t> &path,
                         uint64_t rx_ts) {
-    uint16_t tlv =
-        path.empty() ? 0 : static_cast<uint16_t>(4 + 8 * path.size());
-    Frame a = ptp(0xB, seq, 0, 0x0008, static_cast<uint16_t>(30 + tlv), src);
-    for (int i = 0; i < 10; i++) a.u8(0);
-    a.u16(0xFFC4); a.u8(0);
-    a.u8(p1); a.u32(OUR_CQ); a.u8(248);
-    a.u64(gm); a.u16(steps); a.u8(0xA0);
-    if (!path.empty()) {
-      a.u16(0x0008); a.u16(static_cast<uint16_t>(8 * path.size()));
-      for (uint64_t hop : path) a.u64(hop);
-    }
-    send_frame(a.b, rx_ts);
+    send_frame(announce_frame(seq, p1, gm, steps, src, path).b, rx_ts);
     //! Literal EOF/SOF adjacency: the next helper call asserts SOF on the
     //! first byte clock after this EOF. The parser's deferred w12/event then
     //! overlaps that successor and must retain the owner's count epoch.

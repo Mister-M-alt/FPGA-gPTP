@@ -4,7 +4,7 @@
 
 FPGA-gPTP #116: an Announce reserves the engine's one frozen Announce
 context with its word-8 write, one clock after its priority2 octet (frame
-octet 66). A frame cut to 67 octets ends one clock before that write, a
+index 66). A frame cut to 67 octets ends one clock before that write, a
 frame cut to 68 octets on the same clock. The parser refuses both, so only
 the release countdown armed at the frame's EOF can free the context;
 otherwise every later Announce is dropped and BMCA never adopts a better
