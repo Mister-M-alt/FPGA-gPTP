@@ -96,3 +96,8 @@ No certification claim is made.
 Current guides describe the present implementation.
 
 Historical pages preserve dated engineering evidence.
+
+## Development
+
+AI tools were used to help review and improve this project.
+Architecture decisions, verification and testing are done by the maintainers.
