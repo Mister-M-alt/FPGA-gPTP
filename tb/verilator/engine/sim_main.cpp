@@ -289,13 +289,16 @@
 //         and +10 ppm, scaledLastGmFreqChange is within 50 % of the time
 //         base's change (or 1 ppb), the qual's grading (11.4.4.3.9)
 // 62      #109, after 61 and ahead of the whole-run grades: computed link
-//         delays of -3, -80, -81 and -263 ns keep asCapable, are published
-//         as computed and enter the next Follow_Up's offset exactly; a
-//         100 ns link with both latency constants 400 ns over-stated
-//         computes -300 ns and measures the true offset, 0, exactly
-// 63      #109: -800, -801 and -5,000,000 ns, and the most negative delay
-//         the wire can make the datapath compute, keep asCapable and are
-//         used and published as -800 ns, with no PHC step
+//         delays of -3, -80, -81, -149 and -150 ns keep asCapable, are
+//         published as computed and enter the next Follow_Up's offset
+//         exactly; a 100 ns link with both latency constants 200 ns
+//         over-stated computes -100 ns and measures the true offset, 0,
+//         exactly
+// 63      #120: -151, -263, -300, -800, -801 and -5,000,000 ns, and the
+//         most negative delay the wire can make the datapath compute, each
+//         clear asCapable at that exchange, are published as the used
+//         value (floored at -800 ns), leave the next Follow_Up unused, and
+//         two good exchanges, not one, restore asCapable
 // 64      #109: 800 ns keeps asCapable; 801 ns clears it, and the next
 //         Follow_Up is not used; so does the most positive delay the wire
 //         can make the datapath compute, above 2^60 ns
@@ -2091,7 +2094,12 @@ class GptpEngineHarness {
   }
 
   // ---- 5: announce receipt timeout -> become master ---------------------
+  // A slave sends no Announce, so phase 6 grades the first one from here:
+  // the wait can overrun the rise by one blocking Pdelay answer, which can
+  // hold the first Announce
+  size_t pre_master_tx = 0;
   void become_master_on_announce_receipt_timeout() {
+    pre_master_tx = txf.size();
     expect("became master",
            wait_flags(FL_AMGM, FL_AMGM, 12000000ull), 1);
     run(200);  // raw words move before COMMIT; grade the complete transaction
@@ -2111,7 +2119,7 @@ class GptpEngineHarness {
 
   // ---- 6: our Announce ---------------------------------------------------
   void check_our_announce() {
-    tx_seen = txf.size();
+    tx_seen = pre_master_tx;
     std::vector<uint8_t> ann = wait_tx(0xB, 400000);
     if (!ann.empty()) {
       check_common("ann", ann, 0xB, 0x0008, 76, 0x00);
@@ -2253,8 +2261,8 @@ class GptpEngineHarness {
   // else is ignored and neither neighborPropDelay nor the ladder moves.
   // The auto-peer is silenced so every frame is hand-built against the
   // DUT's own request; a wrongly consumed Follow_Up carries a t3 skewed
-  // +2 us, so the published delay would move by -1 us (FPGA-gPTP #8); a
-  // negative delay keeps asCapable since #109, so the delay is the witness
+  // +2 us, so the published delay would move by -1 us (FPGA-gPTP #8) and,
+  // below #120's -150 ns floor, asCapable would fall: both are witnesses
   void pair_a_follow_up_only_with_the_outstanding_resp() {
     const uint64_t STRANGER = 0x00BAD0FFFE000002ull;
     pd_mode = PD_SKIP;
@@ -4645,8 +4653,8 @@ class GptpEngineHarness {
   }
 
   // ---- 22: a negative pdelay inside Milan's -80..0 ns is accepted -------
-  // Milan v1.2 4.2.6.2.7's minimum tolerance; since #109 every negative
-  // delay is (phases 62 and 63), and this one is published as computed
+  // Milan v1.2 4.2.6.2.7's minimum tolerance; since #120 every delay down
+  // to -150 ns is (phases 62 and 63), and this one is published as computed
   void accept_a_negative_delay_inside_the_milan_floor() {
     pd_mode = PD_NEG;
     {
@@ -8508,11 +8516,11 @@ class GptpEngineHarness {
     }
     p107_noise = 0;
   }
-  // ---- 62..64: #109, a negative computed link delay ----------------------
-  //! #109, phases 62 to 64, in file order
+  // ---- 62..64: #109 and #120, a negative computed link delay -------------
+  //! #109 and #120, phases 62 to 64, in file order
   void run_the_negative_delay_phases() {
     use_a_small_negative_delay_exactly();
-    floor_a_large_negative_delay_at_the_threshold();
+    clear_ascapable_below_the_floor();
     judge_the_threshold_at_800_and_801();
   }
 
@@ -8521,6 +8529,8 @@ class GptpEngineHarness {
   static constexpr uint64_t P109_SRC = 0x00A109FFFE000002ull;
   //! Milan v1.2 4.2.6.1.1 neighborPropDelayThresh, the floor's magnitude
   static constexpr int64_t P109_THRESH = 800;
+  //! #120: a computed delay below -P120_FLOOR ns is a bad exchange
+  static constexpr int64_t P120_FLOOR = 150;
   uint16_t p109_seq = 0xC001;
   uint16_t p109_aseq = 0xC101;
   int p109_k = 0;
@@ -8653,26 +8663,25 @@ class GptpEngineHarness {
   }
 
   // ---- 62: #109, a small negative delay is used exactly ------------------
-  // Milan v1.2 4.2.6.2.7 only requires -80..0 ns to keep asCapable, and no
-  // clause of 802.1AS clears it for a negative delay: 11.2.2 and Figure
-  // 11-8 clear it when the delay EXCEEDS neighborPropDelayThresh. The owner
-  // asked for every negative delay to keep asCapable. The delay enters the
-  // Sync path signed (the manager's ruling): the next Follow_Up's offset is
-  // rx - (origin + correction + D), so -3, -80, -81 and -263 ns (the
-  // board's value) each keep asCapable and are subtracted exactly. Then a
-  // link of 100 ns whose two latency constants are both over-stated by
-  // 400 ns: the plane computes -300 ns, its Sync arrives stamped 400 ns
-  // early, and the true offset, 0, is measured exactly; a delay clamped to
-  // 0 would leave a 300 ns error
+  // Milan v1.2 4.2.6.2.7 requires -80..0 ns to keep asCapable, and #120
+  // keeps every delay down to -150 ns. The delay enters the Sync path
+  // signed (#109): the next Follow_Up's offset is
+  // rx - (origin + correction + D), so -3, -80, -81, -149 and -150 ns each
+  // keep asCapable and are subtracted exactly. Then a link of 100 ns whose
+  // two latency constants are both over-stated by 200 ns: the plane
+  // computes -100 ns, its Sync arrives stamped 200 ns early, and the true
+  // offset, 0, is measured exactly; a delay clamped to 0 would leave a
+  // 100 ns error
   void use_a_small_negative_delay_exactly() {
     pd_mode = PD_NORMAL;
     auto_txts = true;
     expect("#109 runs from a capable port",
            wait_flags(FL_ASCAP, FL_ASCAP, 8000000ull), 1);
-    const int64_t ds[] = {-3, -80, -81, -263};
+    const int64_t ds[] = {-3, -80, -81, -P120_FLOOR + 1, -P120_FLOOR};
     for (const int64_t d : ds) {
       char tag[64];
-      snprintf(tag, sizeof tag, "#109 D %lld", static_cast<long long>(d));
+      snprintf(tag, sizeof tag, "#%d D %lld", d < -81 ? 120 : 109,
+               static_cast<long long>(d));
       if (!p109_exchange(tag, PD_SET, d)) continue;
       char n[160];
       snprintf(n, sizeof n, "%s: the plane computes it", tag);
@@ -8680,14 +8689,14 @@ class GptpEngineHarness {
       p109_expect_kept(tag, d, 0);
     }
     // the over-stated constants: true link L = 100 ns, each of the egress
-    // and ingress constants 400 ns too large, so t4 - t1 is 800 ns short
-    // and the computed delay is L - 400; the true offset is 0
-    const char *tag = "#109 latency constants over-stated by 400 ns";
+    // and ingress constants 200 ns too large, so t4 - t1 is 400 ns short
+    // and the computed delay is L - 200; the true offset is 0
+    const char *tag = "#109 latency constants over-stated by 200 ns";
     const int64_t L = 100;
-    const int64_t E = 400;
+    const int64_t E = 200;
     if (p109_exchange(tag, PD_SET, L - E)) {
       char n[160];
-      snprintf(n, sizeof n, "%s: the plane computes L - 400", tag);
+      snprintf(n, sizeof n, "%s: the plane computes L - 200", tag);
       expect(n, static_cast<uint64_t>(pdm.d), static_cast<uint64_t>(L - E));
       // the Sync's true arrival is phc() + 150; it is stamped E early, and
       // the master's origin is true arrival - L (offset 0): built as the
@@ -8696,27 +8705,29 @@ class GptpEngineHarness {
     }
   }
 
-  // ---- 63: #109, a large negative delay is floored at -800 ns ------------
-  // With every negative delay accepted, a wrong compensation or a faulty
-  // peer could inject an arbitrarily negative delay and step the clock; the
-  // Sync path floors it at -neighborPropDelayThresh and never rejects the
-  // exchange (the manager's ruling). -800 is used as itself, -801 and -5 ms
-  // as -800, and so is the most negative delay the datapath can compute
-  // from the wire: t2's seconds field 0x80000000 (the fold takes its low 32
-  // bits signed) and t3 the largest fold, 0x7FFFFFFF s and 2^32 - 1 ns.
-  // Each keeps asCapable and steps nothing
-  void floor_a_large_negative_delay_at_the_threshold() {
-    const int64_t ds[] = {-800, -801, -5000000};
+  // ---- 63: #120, a delay below -150 ns clears asCapable -----------------
+  // #120: a computed delay below -150 ns is a bad exchange; this supersedes
+  // #109's rule that every negative delay is good. The engine has no
+  // filter, so -151, -263, -300, -800, -801 and -5 ms each clear asCapable
+  // at that exchange, and so does the most negative delay the datapath can
+  // compute from the wire: t2's seconds field 0x80000000 (the fold takes
+  // its low 32 bits signed) and t3 the largest fold, 0x7FFFFFFF s and
+  // 2^32 - 1 ns. The used and published value is still floored at
+  // -neighborPropDelayThresh (#109), and the next Follow_Up is not used.
+  // Recovery is the ladder's: one good exchange is not enough, the second
+  // restores asCapable (ASCAP_UP_C = 2)
+  void clear_ascapable_below_the_floor() {
+    const int64_t ds[] = {-P120_FLOOR - 1, -263, -300, -800, -801, -5000000};
     for (const int64_t d : ds) {
       char tag[64];
-      snprintf(tag, sizeof tag, "#109 D %lld", static_cast<long long>(d));
+      snprintf(tag, sizeof tag, "#120 D %lld", static_cast<long long>(d));
       if (!p109_exchange(tag, PD_SET, d)) continue;
       char n[160];
       snprintf(n, sizeof n, "%s: the plane computes it", tag);
       expect(n, static_cast<uint64_t>(pdm.d), static_cast<uint64_t>(d));
-      p109_expect_kept(tag, -P109_THRESH, 0);
+      p120_expect_cleared(tag, p109_used(d));
     }
-    const char *tag = "#109 the most negative delay of the wire";
+    const char *tag = "#120 the most negative delay of the wire";
     const WireTs t2w{0x80000000ull, 0u};
     const WireTs t3w{0x7FFFFFFFull, 0xFFFFFFFFu};
     if (p109_exchange(tag, PD_WIRE, 0, t2w, t3w)) {
@@ -8729,8 +8740,57 @@ class GptpEngineHarness {
       char n[160];
       snprintf(n, sizeof n, "%s: the plane computes below -2^60 ns", tag);
       expect(n, pdm.d >= bound && pdm.d < -(1ll << 60), 1);
-      p109_expect_kept(tag, -P109_THRESH, 0);
+      p120_expect_cleared(tag, -P109_THRESH, false);
+      // its t3 is the far end of the next exchange's neighborRateRatio
+      // window, so that exchange computes far below the floor and is bad
+      // too: the two-exchange ladder starts after it
+      int good = 0;
+      while (good < 6 && !(dut->pub_flags_o & FL_ASCAP)) {
+        if (!p120_good_exchange()) break;
+        good++;
+      }
+      printf("INFO %s: asCapable back after %d exchanges\n", tag, good);
+      snprintf(n, sizeof n, "%s: asCapable back at the third exchange",
+               tag);
+      expect(n, good == 3 && (dut->pub_flags_o & FL_ASCAP), 1);
     }
+  }
+
+  //! One exchange the peer answers normally, from wherever the port is,
+  //! with the #109 grandmaster's intervals flowing. True if it ran
+  bool p120_good_exchange() {
+    pd_mode = PD_NORMAL;
+    const int base = pdm.count;
+    for (int k = 0; k < 24 && pdm.count == base; k++)
+      p109_interval(base + 1);
+    run(4000);
+    return pdm.count == base + 1;
+  }
+
+  //! The grades of a delay below the floor: asCapable falls at that
+  //! exchange, the engine publishes the used delay `used`, the next
+  //! Follow_Up is not used and steps nothing; then, with `ladder`, one good
+  //! exchange leaves asCapable clear and the second restores it
+  void p120_expect_cleared(const char *tag, int64_t used,
+                           bool ladder = true) {
+    char n[160];
+    snprintf(n, sizeof n, "%s: asCapable falls", tag);
+    expect(n, dut->pub_flags_o & FL_ASCAP, 0);
+    snprintf(n, sizeof n, "%s: the engine publishes the used delay", tag);
+    expect(n, dut->pub_pdelay_ns_o, static_cast<uint32_t>(used));
+    const P109Pair pr = p109_pair(used, 0);
+    snprintf(n, sizeof n, "%s: the next Follow_Up is not used", tag);
+    expect(n, pr.consumed || pr.stepped, 0);
+    if (!ladder) return;
+    snprintf(n, sizeof n, "%s: a first good exchange runs", tag);
+    expect(n, p120_good_exchange(), 1);
+    snprintf(n, sizeof n, "%s: one good exchange does not restore asCapable",
+             tag);
+    expect(n, dut->pub_flags_o & FL_ASCAP, 0);
+    snprintf(n, sizeof n, "%s: a second good exchange runs", tag);
+    expect(n, p120_good_exchange(), 1);
+    snprintf(n, sizeof n, "%s: two good exchanges restore asCapable", tag);
+    expect(n, dut->pub_flags_o & FL_ASCAP, FL_ASCAP);
   }
 
   // ---- 64: #109, the +800 ns threshold is unchanged ----------------------

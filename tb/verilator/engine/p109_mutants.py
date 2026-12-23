@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Kebag Logic
 # SPDX-License-Identifier: CERN-OHL-W-2.0
-"""The #109 controls of the engine mutation arm (`mutants.py`).
+"""The #109 and #120 controls of the engine mutation arm (`mutants.py`).
 
-FPGA-gPTP #109: a negative computed link delay of any magnitude is a good
-exchange toward asCapable (Milan v1.2 4.2.6.2.7 sets only a minimum
-tolerance; 802.1AS clears asCapable only above neighborPropDelayThresh),
-and, by the manager's ruling, the Sync path and the engine's publication
-keep that delay signed, floored at -NPD_HI_C. The parent's public bank is
-the only clamp to 0. Each control here lists, after its issue number,
+FPGA-gPTP #109: the Sync path and the engine's publication keep a negative
+computed link delay signed, floored at -NPD_HI_C; the parent's public bank
+is the only clamp to 0. #120: a delay below -NPD_LO_C = -150 ns is a bad
+exchange, which clears asCapable at once (Milan v1.2 4.2.6.2.7 requires
+-80..0 ns to keep it); it supersedes #109's rule that a negative delay of
+any magnitude is good. Each control here lists, after its issue number,
 every named check it must fail. `mutants.py` runs them with the rest of
 the arm.
 
@@ -32,19 +32,40 @@ VERDICT = ("    p.emit(\"ALU\", rd=RT, ra=RD_, rb=0, cnd=ALU_SUB,"
            "    p.emit(\"CMP\", ra=RT, rb=0, fmt=FMT_D, imm=0)\n"
            "    p.emit(\"BRS\", cnd=BRS_Z, label=\"bad\")"
            "            # D - 801 >= 0\n")
+#: #120's lower test: bad iff the sign of D + NPD_LO_C is set
+LOWER = ("    p.emit(\"ALU\", rd=RT, ra=RD_, rb=0, cnd=ALU_ADD, imm=NPD_LO_C)\n"
+         "    p.emit(\"ALU\", rd=RT, ra=RT, rb=0, cnd=ALU_SHR, imm=63)\n"
+         "    p.emit(\"CMP\", ra=RT, rb=0, fmt=FMT_D, imm=1)\n"
+         "    p.emit(\"BRS\", cnd=BRS_Z, label=\"bad\")"
+         "            # D + 150 < 0\n")
+#: a bad exchange restarts the asCapable ladder
+LADDER = ("    p.label(\"bad\")\n"
+          "    p.emit(\"WRST\", ra=0, imm=RG_SCR | S_PDOK, fmt=FMT_Q)\n")
 
 
 def kept(*ds: str) -> str:
-    """The asCapable checks of the #109 trials named by `ds`."""
-    return " | ".join(f"#109 {d}: asCapable kept" for d in ds)
+    """The asCapable checks of the trials named by `ds`, each with its
+    issue number."""
+    return " | ".join(f"{d}: asCapable kept" for d in ds)
 
 
-#: the trials a floor at -80 ns, the defect #109 repairs, must fail
-BELOW_80 = ("D -81", "D -263", "latency constants over-stated by 400 ns",
-            "D -800", "D -801", "D -5000000",
-            "the most negative delay of the wire")
+def falls(*ds: str) -> str:
+    """The asCapable checks of the #120 trials below the floor."""
+    return " | ".join(f"#120 {d}: asCapable falls" for d in ds)
+
+
+def published(*ds: str) -> str:
+    """The publication checks of the #120 trials below the floor."""
+    return " | ".join(f"#120 {d}: the engine publishes the used delay"
+                      for d in ds)
+
+
+OVER = "#109 latency constants over-stated by 200 ns"
+#: the trials kept between -150 and -81 ns, which a floor at -80 ns, the
+#: defect #109 repaired, must fail
+BELOW_80 = ("#109 D -81", "#120 D -149", "#120 D -150", OVER)
 EXACT = "its offset uses the delay exactly"
-OVER = "#109 latency constants over-stated by 400 ns"
+WIRE_MIN = "the most negative delay of the wire"
 
 #: (name, file under hdl/, pattern, replacement, the checks it must fail);
 #: a replacement of None makes the pattern a list of pairs
@@ -59,43 +80,68 @@ P109_MUTATIONS = [
      "    p.emit(\"BR\", label=\"bad\")\n",
      kept(*BELOW_80)),
     # the Sync path clamps a negative delay to 0; the publication stays
-    # signed. Over-stated latency constants then leave their error in full
+    # signed. Over-stated latency constants then leave their error in full.
+    # The clamp takes the floor's words, as the ROM has no room for both;
+    # every named check is on a delay the -800 ns floor leaves alone
     ("the Sync path uses a negative delay as 0", GENERATOR,
-     USED,
+     FLOOR + USED,
      "    p.emit(\"ALU\", rd=RT, ra=RD_, rb=0, cnd=ALU_SAR, imm=63)\n"
      "    p.emit(\"ALU\", rd=RT, ra=RD_, rb=RT, cnd=ALU_AND)\n"
      "    p.emit(\"ALU\", rd=RT, ra=RD_, rb=RT, cnd=ALU_SUB)\n"
      "    p.emit(\"WRST\", ra=RT, imm=RG_SCR | S_PDELAY, fmt=FMT_Q)\n",
-     f"#109 D -3: {EXACT} | #109 D -81: {EXACT} | #109 D -263: {EXACT}"
+     f"#109 D -3: {EXACT} | #109 D -81: {EXACT} | #120 D -150: {EXACT}"
      f" | {OVER}: {EXACT}"),
-    # word-neutral: the floor at 0 instead of -800, for both writes
+    # word-neutral: the floor at 0 instead of -800, for both writes; the
+    # verdict then reads 0 for every negative delay, so none is bad
     ("a negative delay is floored at 0", GENERATOR,
      FLOOR,
      FLOOR.replace("imm=NPD_HI_C)", "imm=0)"),
-     f"#109 D -263: the engine publishes the used delay"
-     f" | #109 D -263: {EXACT} | {OVER}: {EXACT}"),
-    # the floor is missing: -5 ms reaches the servo and steps the clock
+     f"#109 D -3: the engine publishes the used delay | #109 D -3: {EXACT}"
+     f" | {OVER}: {EXACT} | {falls('D -151')}"),
+    # the floor is missing: the verdict still clears asCapable, but the
+    # publication carries the unfloored delay
     ("a negative delay has no floor", GENERATOR,
      FLOOR,
      "",
-     f"#109 D -801: {EXACT} | #109 D -5000000: no PHC step"
-     " | #109 the most negative delay of the wire: no PHC step"
-     " | #109 the most negative delay of the wire: the engine publishes the"
-     " used delay"),
+     published("D -801", "D -5000000", WIRE_MIN)),
     # word-neutral: the floor 1 ns short, at -799
     ("the floor is -799 ns", GENERATOR,
      FLOOR,
      FLOOR.replace("imm=NPD_HI_C)", "imm=NPD_HI_C - 1)"),
-     f"#109 D -800: {EXACT} | #109 D -800: the engine publishes the used"
-     " delay"),
+     published("D -800")),
     # word-neutral: the publication precedes the floor, so a delay below
     # -2^31 ns reaches the parent's 32-bit word with an arbitrary sign
     ("the engine publishes the unfloored delay", GENERATOR,
      FLOOR + USED + PUB,
      PUB + FLOOR + USED,
-     "#109 D -5000000: the engine publishes the used delay"
-     " | #109 the most negative delay of the wire: the engine publishes the"
-     " used delay"),
+     published("D -5000000", WIRE_MIN)),
+    # #120, word-neutral: the floor 1 ns too high, at -149
+    ("the floor is -149 ns", GENERATOR,
+     LOWER,
+     LOWER.replace("imm=NPD_LO_C)", "imm=NPD_LO_C - 1)"),
+     kept("#120 D -150")),
+    # #120, word-neutral: the floor 1 ns too low, at -151
+    ("the floor is -151 ns", GENERATOR,
+     LOWER,
+     LOWER.replace("imm=NPD_LO_C)", "imm=NPD_LO_C + 1)"),
+     falls("D -151")),
+    # #120: no lower test, the #109 rule: every negative delay is good
+    ("a delay below -150 ns is a good exchange", GENERATOR,
+     LOWER,
+     "",
+     falls("D -151", "D -263", "D -5000000", WIRE_MIN)),
+    # #120, word-neutral: the lower test reads the sign arithmetically, so
+    # RT is all ones, never 1, and no delay is bad
+    ("the floor reads the sign of D + 150 arithmetically", GENERATOR,
+     LOWER,
+     LOWER.replace("cnd=ALU_SHR, imm=63)", "cnd=ALU_SAR, imm=63)"),
+     falls("D -151", "D -800")),
+    # #120: a bad exchange keeps the ladder's count, so one good exchange
+    # after it restores asCapable
+    ("a bad exchange keeps the asCapable ladder", GENERATOR,
+     LADDER,
+     "    p.label(\"bad\")\n",
+     "#120 D -151: one good exchange does not restore asCapable"),
     # word-neutral: the threshold boundary, both ways
     ("801 ns is a good exchange", GENERATOR,
      VERDICT,
