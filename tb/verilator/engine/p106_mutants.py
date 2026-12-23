@@ -23,6 +23,13 @@ SELF_TAIL = ("    p.emit(\"COMMIT\")\n"
 #: BECOME's Sync arm, behind which 1616fc8f also armed the Announce beat
 BECOME_SYNC = ("    p.emit(\"WRST\", ra=RT, imm=RG_TMR | 1, fmt=FMT_Q)"
                "  # sync now\n")
+#: the verdict's -150 ns lower test (#120), four words
+LOWER_TEST = (
+    "    p.emit(\"ALU\", rd=RT, ra=RD_, rb=0, cnd=ALU_ADD, imm=NPD_LO_C)\n"
+    "    p.emit(\"ALU\", rd=RT, ra=RT, rb=0, cnd=ALU_SHR, imm=63)\n"
+    "    p.emit(\"CMP\", ra=RT, rb=0, fmt=FMT_D, imm=1)\n"
+    "    p.emit(\"BRS\", cnd=BRS_Z, label=\"bad\")"
+    "            # D + 150 < 0\n")
 #: the checks the deferred first Announce fails
 INSTANT = ("#106 3.0 s, a clock after the tick: a master Announce on the wire"
            " after the instant")
@@ -38,12 +45,15 @@ CADENCE = ("#106 regain: four more master Announces, each 1 s after the one"
 #: a replacement of None makes the pattern a list of pairs
 P106_MUTATIONS = [
     # the defect #106 repairs: the first Announce waits 2 ms for a beat, so
-    # an Announce queued behind the role change disarms it first
+    # an Announce queued behind the role change disarms it first. The ROM
+    # has no room for the beat's two words, so this image also leaves out
+    # the -150 ns lower test (#120), which no #106 check reads
     ("the first master Announce waits for a beat", GENERATOR,
      [(SELF_TAIL, "    p.emit(\"COMMIT\")\n    p.emit(\"END\")\n"),
       (BECOME_SYNC,
        BECOME_SYNC + "    p.emit(\"MOVE\", rd=RT, ra=0, imm=2)\n"
-                     "    p.emit(\"WRST\", ra=RT, imm=RG_TMR | 3, fmt=FMT_Q)\n")],
+                     "    p.emit(\"WRST\", ra=RT, imm=RG_TMR | 3, fmt=FMT_Q)\n"),
+      (LOWER_TEST, "")],
      None,
      f"{INSTANT} | {TIE} | {NEAR} | {AT_ONCE} | {RACE}"),
     # the first Announce leaves at once but arms nothing, so no cadence

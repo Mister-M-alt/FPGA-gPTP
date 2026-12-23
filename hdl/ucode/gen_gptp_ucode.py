@@ -573,6 +573,7 @@ UTC_OFF_C = 37
 
 # ---- Milan v1.2 profile numbers --------------------------------------------
 NPD_HI_C = 800                  # neighborPropDelayThresh ns, 4.2.6.1.1
+NPD_LO_C = 150                  # #120: below -150 ns is a bad exchange
 ASCAP_UP_C = 2                  # exchanges to asCapable, 4.2.6.2.4 in [2,5]
 LOST_N_C = 3                    # allowedLostResponses, 802.1AS-2011 11.5.3
 # Figure 11-8 RESET increments lostResponses while it is at most
@@ -2243,8 +2244,10 @@ def _pdpost_corrected_delay(p):
     computation (802.1AS-2020 11.2.19.3.4) has no clamp and the same value
     enters the Sync receipt time (11.2.14.2.1), so latency constants that
     are both over-stated by the same amount cancel in the offset. The floor
-    bounds what a wrong compensation or a faulty peer can inject; it never
-    rejects the exchange. The floored value is also the one published: it
+    bounds what a wrong compensation or a faulty peer can inject; it is not
+    the verdict, which _pdpost_verdict reads from the floored D (#120: below
+    -NPD_LO_C is a bad exchange). The floored value is also the one
+    published, whatever the verdict: it
     is signed, and the parent's public bank clamps a negative to 0, which a
     D below -2^31 could not reach through this 32-bit word unfloored."""
     p.emit("RDST", rd=RV, imm=RG_SCR | S_NRR, fmt=FMT_Q)
@@ -2269,18 +2272,26 @@ def _pdpost_corrected_delay(p):
 
 
 def _pdpost_verdict(p):
-    """The threshold verdict and the asCapable ladder: good iff D <= 800,
-    i.e. the sign of D - 801 is set. #109: a negative delay of any
-    magnitude is a good exchange. Milan v1.2 4.2.6.2.7 sets only a minimum
-    tolerance (-80..0 ns shall not clear asCapable); 802.1AS-2011 11.2.2
-    and Figure 11-8, and 802.1AS-2020 11.2.2 and 11.2.13.7, clear asCapable
-    only when the delay EXCEEDS neighborPropDelayThresh. The one asCapable
+    """The threshold verdict and the asCapable ladder: good iff
+    -150 <= D <= 800. #120: a delay below -NPD_LO_C = -150 ns is a bad
+    exchange, the sign of D + 150 set; this supersedes #109's rule that a
+    negative delay of any magnitude is good. Milan v1.2 4.2.6.2.7 requires
+    -80..0 ns to keep asCapable, so the floor leaves 70 ns of margin. Above,
+    as 802.1AS-2011 11.2.2 and Figure 11-8 have it, a delay that EXCEEDS
+    neighborPropDelayThresh is bad: the sign of D - 801 is clear. D is the
+    floored delay, so every D at or below -NPD_HI_C is bad. The ISA has no
+    branch on not-zero, so the lower test compares its sign bit with 1.
+    The one asCapable
     setter, so it also arms the #68 link-up, and nothing else does: a rise,
     which it tells by finding the flag clear, writes S_LOCK zero (see the
     invariant at the scratch map).
     Both verdicts mark the exchange answered, so that write leads."""
     p.emit("MOVE", rd=RT, ra=0, imm=1)
     p.emit("WRST", ra=RT, imm=RG_SCR | S_PDGOT, fmt=FMT_Q)  # it DID answer
+    p.emit("ALU", rd=RT, ra=RD_, rb=0, cnd=ALU_ADD, imm=NPD_LO_C)
+    p.emit("ALU", rd=RT, ra=RT, rb=0, cnd=ALU_SHR, imm=63)
+    p.emit("CMP", ra=RT, rb=0, fmt=FMT_D, imm=1)
+    p.emit("BRS", cnd=BRS_Z, label="bad")            # D + 150 < 0
     p.emit("ALU", rd=RT, ra=RD_, rb=0, cnd=ALU_SUB, imm=NPD_HI_C + 1)
     p.emit("ALU", rd=RT, ra=RT, rb=0, cnd=ALU_SHR, imm=63)
     p.emit("CMP", ra=RT, rb=0, fmt=FMT_D, imm=0)

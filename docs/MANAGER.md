@@ -60,8 +60,8 @@ The seeded row counts the `--seq-seed 0x200000` image.
 
 | Image | Words used | Free |
 |---|---|---:|
-| Shipping | 1,013 of 1,024 | 11 |
-| Seeded regression | 1,014 of 1,024 | 10 |
+| Shipping | 1,017 of 1,024 | 7 |
+| Seeded regression | 1,018 of 1,024 | 6 |
 
 Used words include thisClock's two data words.
 

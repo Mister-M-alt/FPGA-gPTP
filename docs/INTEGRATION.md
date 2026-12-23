@@ -959,17 +959,25 @@ A completed exchange computes the mean link delay D.
 
 D above [`NPD_HI_C`](#protocol-constants) is a bad exchange.
 
+So is D below minus [`NPD_LO_C`](#protocol-constants) (#120).
+
 802.1AS-2011 Figure 11-8 then clears asCapable at once.
 
-Every other D is a good exchange, however negative (#109).
+Every other D is a good exchange.
 
-Milan requires only a minimum negative tolerance.
+Milan requires -80..0 ns to keep asCapable.
 
 See Milan v1.2 4.2.6.2.7.
 
-802.1AS clears asCapable only above the threshold.
+The lower bound leaves 70 ns of margin.
 
-See 802.1AS-2020 11.2.2.
+It supersedes #109, under which every negative D was good.
+
+The upper bound follows 802.1AS-2020 11.2.2.
+
+The verdict reads the floored D.
+
+Every D at or below minus [`NPD_HI_C`](#protocol-constants) is therefore bad.
 
 The engine floors D at minus [`NPD_HI_C`](#protocol-constants).
 
@@ -1081,6 +1089,7 @@ Clauses without a prefix are IEEE 802.1AS-2011.
 | `LOST_N_C` | 3 | allowedLostResponses | 11.5.3 |
 | `LOST_CLEARS_AT_C` | 5 | Consecutive lost response that clears asCapable | 11.2.15, Figure 11-8 |
 | `NPD_HI_C` | 800 | neighborPropDelayThresh, ns | Milan 4.2.6.1.1 |
+| `NPD_LO_C` | 150 | Magnitude of the lowest good link delay, ns | Issue #120, Milan 4.2.6.2.7 |
 | `SYNC_RTO_MS_C` | 375 | syncReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `FU_RTO_MS_C` | 125 | followUpReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `CEASE_N_C` | 3 | Successive multi-answered requests before the cease | Milan 4.2.6.2.5 |
