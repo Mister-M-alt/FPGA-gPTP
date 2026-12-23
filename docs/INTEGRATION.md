@@ -971,25 +971,31 @@ See Milan v1.2 4.2.6.2.7.
 
 The lower bound leaves 70 ns of margin.
 
+The lower bound is this project's; 802.1AS has none.
+
 It supersedes #109, under which every negative D was good.
 
 The upper bound follows 802.1AS-2020 11.2.2.
 
-The verdict reads the floored D.
+D is in whole ns, rounded toward minus infinity.
 
-Every D at or below minus [`NPD_HI_C`](#protocol-constants) is therefore bad.
+A -150.5 ns mean is therefore -151 ns: bad.
 
 The engine floors D at minus [`NPD_HI_C`](#protocol-constants).
 
-The Sync path subtracts the floored D, signed.
+The floor is below the lower bound: no verdict changes.
+
+Only a capable slave subtracts D, signed, in Sync.
 
 That follows 802.1AS-2011 11.2.13.2.1 f).
 
 Equally over-stated latency constants then cancel in the offset.
 
-The floor bounds what a faulty peer can inject.
+A bad exchange clears asCapable, so D reaches no offset.
 
-`pub_pdelay_ns_o` carries the same floored, signed value.
+The floor therefore bounds only the stored and published word.
+
+`pub_pdelay_ns_o` carries that floored, signed value, whatever the verdict.
 
 Unfloored, a large negative D could wrap its sign.
 
@@ -1089,7 +1095,7 @@ Clauses without a prefix are IEEE 802.1AS-2011.
 | `LOST_N_C` | 3 | allowedLostResponses | 11.5.3 |
 | `LOST_CLEARS_AT_C` | 5 | Consecutive lost response that clears asCapable | 11.2.15, Figure 11-8 |
 | `NPD_HI_C` | 800 | neighborPropDelayThresh, ns | Milan 4.2.6.1.1 |
-| `NPD_LO_C` | 150 | Magnitude of the lowest good link delay, ns | Issue #120, Milan 4.2.6.2.7 |
+| `NPD_LO_C` | 150 | Magnitude of the lowest good link delay, ns | Issue #120 (project floor) |
 | `SYNC_RTO_MS_C` | 375 | syncReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `FU_RTO_MS_C` | 125 | followUpReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `CEASE_N_C` | 3 | Successive multi-answered requests before the cease | Milan 4.2.6.2.5 |

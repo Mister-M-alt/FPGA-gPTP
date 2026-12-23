@@ -29,7 +29,7 @@ LOWER_TEST = (
     "    p.emit(\"ALU\", rd=RT, ra=RT, rb=0, cnd=ALU_SHR, imm=63)\n"
     "    p.emit(\"CMP\", ra=RT, rb=0, fmt=FMT_D, imm=1)\n"
     "    p.emit(\"BRS\", cnd=BRS_Z, label=\"bad\")"
-    "            # D + 150 < 0\n")
+    "            # D + NPD_LO_C < 0\n")
 #: the checks the deferred first Announce fails
 INSTANT = ("#106 3.0 s, a clock after the tick: a master Announce on the wire"
            " after the instant")

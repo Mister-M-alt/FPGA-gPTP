@@ -37,7 +37,7 @@ LOWER = ("    p.emit(\"ALU\", rd=RT, ra=RD_, rb=0, cnd=ALU_ADD, imm=NPD_LO_C)\n"
          "    p.emit(\"ALU\", rd=RT, ra=RT, rb=0, cnd=ALU_SHR, imm=63)\n"
          "    p.emit(\"CMP\", ra=RT, rb=0, fmt=FMT_D, imm=1)\n"
          "    p.emit(\"BRS\", cnd=BRS_Z, label=\"bad\")"
-         "            # D + 150 < 0\n")
+         "            # D + NPD_LO_C < 0\n")
 #: a bad exchange restarts the asCapable ladder
 LADDER = ("    p.label(\"bad\")\n"
           "    p.emit(\"WRST\", ra=0, imm=RG_SCR | S_PDOK, fmt=FMT_Q)\n")
@@ -142,6 +142,15 @@ P109_MUTATIONS = [
      LADDER,
      "    p.label(\"bad\")\n",
      "#120 D -151: one good exchange does not restore asCapable"),
+    # #120: the publication bank holds back every commit while it reads a
+    # delay below -150 ns, so a consumer that samples only commits keeps
+    # the old asCapable; the raw outputs still move
+    ("a delay below the floor is never committed", "top/KL_gptp_engine.sv",
+     "  assign pub_commit_o     = ucpu_commit_w || boot_pub_commit_r;",
+     "  assign pub_commit_o     = (ucpu_commit_w &&\n"
+     "      !($signed(pub_pdelay_r) < -32'sd150)) || boot_pub_commit_r;",
+     "#120 D -151: the commit publishing it clears asCapable"
+     " | #120 D -263: the commit publishing it clears asCapable"),
     # word-neutral: the threshold boundary, both ways
     ("801 ns is a good exchange", GENERATOR,
      VERDICT,

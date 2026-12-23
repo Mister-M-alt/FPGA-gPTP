@@ -637,6 +637,7 @@ class GptpEngineHarness {
     uint64_t tail[PATH_TAIL_SLOTS];
     uint64_t cyc;    //!< the harness cycle that sampled this commit
     uint32_t flags;
+    uint32_t pdelay; //!< #120: pub_pdelay_ns_o at the commit
   };
   std::vector<PubSnap> commit_snaps;
   static constexpr size_t MAX_COMMIT_SNAPS = 1000000;
@@ -834,6 +835,7 @@ class GptpEngineHarness {
       s.count = dut->pub_path_count_o;
       s.cyc = cyc;
       s.flags = dut->pub_flags_o;
+      s.pdelay = dut->pub_pdelay_ns_o;
       s.head = pub_path_head();
       for (unsigned k = 0; k < PATH_TAIL_SLOTS; k++)
         s.tail[k] = pub_path_tail(k);
@@ -1410,6 +1412,13 @@ class GptpEngineHarness {
   //! the first commit sampled at or after index `mark`, if one landed
   const PubSnap *first_commit_since(size_t mark) const {
     return commit_snaps.size() > mark ? &commit_snaps[mark] : nullptr;
+  }
+
+  //! #120: the first commit at or after `mark` that publishes `pdelay`
+  const PubSnap *first_commit_with_delay(size_t mark, uint32_t pdelay) const {
+    for (size_t k = mark; k < commit_snaps.size(); k++)
+      if (commit_snaps[k].pdelay == pdelay) return &commit_snaps[k];
+    return nullptr;
   }
 
   void check_common(const char *tag, const std::vector<uint8_t> &f,
@@ -2096,7 +2105,8 @@ class GptpEngineHarness {
   // ---- 5: announce receipt timeout -> become master ---------------------
   // A slave sends no Announce, so phase 6 grades the first one from here:
   // the wait can overrun the rise by one blocking Pdelay answer, which can
-  // hold the first Announce
+  // hold the first Announce (#120: four more ROM words moved such an answer
+  // across the rise, and phase 6 then searched past the first Announce)
   size_t pre_master_tx = 0;
   void become_master_on_announce_receipt_timeout() {
     pre_master_tx = txf.size();
@@ -8677,10 +8687,14 @@ class GptpEngineHarness {
     auto_txts = true;
     expect("#109 runs from a capable port",
            wait_flags(FL_ASCAP, FL_ASCAP, 8000000ull), 1);
-    const int64_t ds[] = {-3, -80, -81, -P120_FLOOR + 1, -P120_FLOOR};
-    for (const int64_t d : ds) {
+    // each kept delay with the issue that grades it: #109's three, then
+    // #120's two at its floor
+    const struct { int64_t d; int issue; } ds[] = {
+        {-3, 109}, {-80, 109}, {-81, 109},
+        {-P120_FLOOR + 1, 120}, {-P120_FLOOR, 120}};
+    for (const auto &[d, issue] : ds) {
       char tag[64];
-      snprintf(tag, sizeof tag, "#%d D %lld", d < -81 ? 120 : 109,
+      snprintf(tag, sizeof tag, "#%d D %lld", issue,
                static_cast<long long>(d));
       if (!p109_exchange(tag, PD_SET, d)) continue;
       char n[160];
@@ -8721,15 +8735,17 @@ class GptpEngineHarness {
     for (const int64_t d : ds) {
       char tag[64];
       snprintf(tag, sizeof tag, "#120 D %lld", static_cast<long long>(d));
+      const size_t mark = commit_snaps.size();
       if (!p109_exchange(tag, PD_SET, d)) continue;
       char n[160];
       snprintf(n, sizeof n, "%s: the plane computes it", tag);
       expect(n, static_cast<uint64_t>(pdm.d), static_cast<uint64_t>(d));
-      p120_expect_cleared(tag, p109_used(d));
+      p120_expect_cleared(tag, p109_used(d), mark);
     }
     const char *tag = "#120 the most negative delay of the wire";
     const WireTs t2w{0x80000000ull, 0u};
     const WireTs t3w{0x7FFFFFFFull, 0xFFFFFFFFu};
+    const size_t mark = commit_snaps.size();
     if (p109_exchange(tag, PD_WIRE, 0, t2w, t3w)) {
       // t3 - t2 = (2^32 - 1)(1e9 + 1), the widest the fold allows, and the
       // correction is never negative, so no delay is more negative than
@@ -8740,7 +8756,7 @@ class GptpEngineHarness {
       char n[160];
       snprintf(n, sizeof n, "%s: the plane computes below -2^60 ns", tag);
       expect(n, pdm.d >= bound && pdm.d < -(1ll << 60), 1);
-      p120_expect_cleared(tag, -P109_THRESH, false);
+      p120_expect_cleared(tag, -P109_THRESH, mark, false);
       // its t3 is the far end of the next exchange's neighborRateRatio
       // window, so that exchange computes far below the floor and is bad
       // too: the two-exchange ladder starts after it
@@ -8768,14 +8784,21 @@ class GptpEngineHarness {
   }
 
   //! The grades of a delay below the floor: asCapable falls at that
-  //! exchange, the engine publishes the used delay `used`, the next
-  //! Follow_Up is not used and steps nothing; then, with `ladder`, one good
-  //! exchange leaves asCapable clear and the second restores it
-  void p120_expect_cleared(const char *tag, int64_t used,
+  //! exchange, and the first commit since `mark` that publishes the used
+  //! delay `used` carries it clear, as a consumer sampling only commits
+  //! sees it; the engine publishes `used`, the next Follow_Up is not used
+  //! and steps nothing; then, with `ladder`, one good exchange leaves
+  //! asCapable clear and the second restores it
+  void p120_expect_cleared(const char *tag, int64_t used, size_t mark,
                            bool ladder = true) {
     char n[160];
     snprintf(n, sizeof n, "%s: asCapable falls", tag);
     expect(n, dut->pub_flags_o & FL_ASCAP, 0);
+    const PubSnap *c =
+        first_commit_with_delay(mark, static_cast<uint32_t>(used));
+    snprintf(n, sizeof n, "%s: the commit publishing it clears asCapable",
+             tag);
+    expect(n, c != nullptr && !(c->flags & FL_ASCAP), 1);
     snprintf(n, sizeof n, "%s: the engine publishes the used delay", tag);
     expect(n, dut->pub_pdelay_ns_o, static_cast<uint32_t>(used));
     const P109Pair pr = p109_pair(used, 0);
