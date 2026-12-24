@@ -995,7 +995,11 @@ A bad exchange clears asCapable, so D reaches no offset.
 
 The floor therefore bounds only the stored and published word.
 
-`pub_pdelay_ns_o` carries that floored, signed value, whatever the verdict.
+`pub_pdelay_ns_o` carries its low 32 bits, whatever the verdict.
+
+Every floored negative D fits those 32 bits, signed.
+
+Too wide a positive D is bad and wraps.
 
 Unfloored, a large negative D could wrap its sign.
 
@@ -1095,7 +1099,7 @@ Clauses without a prefix are IEEE 802.1AS-2011.
 | `LOST_N_C` | 3 | allowedLostResponses | 11.5.3 |
 | `LOST_CLEARS_AT_C` | 5 | Consecutive lost response that clears asCapable | 11.2.15, Figure 11-8 |
 | `NPD_HI_C` | 800 | neighborPropDelayThresh, ns | Milan 4.2.6.1.1 |
-| `NPD_LO_C` | 150 | Magnitude of the lowest good link delay, ns | Issue #120 (project floor) |
+| `NPD_LO_C` | 150 | Magnitude of the lowest good link delay, ns | Issue #120 (project lower bound) |
 | `SYNC_RTO_MS_C` | 375 | syncReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `FU_RTO_MS_C` | 125 | followUpReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `CEASE_N_C` | 3 | Successive multi-answered requests before the cease | Milan 4.2.6.2.5 |

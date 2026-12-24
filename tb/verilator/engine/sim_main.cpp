@@ -2272,7 +2272,7 @@ class GptpEngineHarness {
   // The auto-peer is silenced so every frame is hand-built against the
   // DUT's own request; a wrongly consumed Follow_Up carries a t3 skewed
   // +2 us, so the published delay would move by -1 us (FPGA-gPTP #8) and,
-  // below #120's -150 ns floor, asCapable would fall: both are witnesses
+  // below #120's -150 ns lower bound, asCapable would fall: both are witnesses
   void pair_a_follow_up_only_with_the_outstanding_resp() {
     const uint64_t STRANGER = 0x00BAD0FFFE000002ull;
     pd_mode = PD_SKIP;
@@ -8530,7 +8530,7 @@ class GptpEngineHarness {
   //! #109 and #120, phases 62 to 64, in file order
   void run_the_negative_delay_phases() {
     use_a_small_negative_delay_exactly();
-    clear_ascapable_below_the_floor();
+    clear_ascapable_below_the_lower_bound();
     judge_the_threshold_at_800_and_801();
   }
 
@@ -8539,8 +8539,8 @@ class GptpEngineHarness {
   static constexpr uint64_t P109_SRC = 0x00A109FFFE000002ull;
   //! Milan v1.2 4.2.6.1.1 neighborPropDelayThresh, the floor's magnitude
   static constexpr int64_t P109_THRESH = 800;
-  //! #120: a computed delay below -P120_FLOOR ns is a bad exchange
-  static constexpr int64_t P120_FLOOR = 150;
+  //! #120: a computed delay below -P120_LOWER ns is a bad exchange
+  static constexpr int64_t P120_LOWER = 150;
   uint16_t p109_seq = 0xC001;
   uint16_t p109_aseq = 0xC101;
   int p109_k = 0;
@@ -8688,19 +8688,21 @@ class GptpEngineHarness {
     expect("#109 runs from a capable port",
            wait_flags(FL_ASCAP, FL_ASCAP, 8000000ull), 1);
     // each kept delay with the issue that grades it: #109's three, then
-    // #120's two at its floor
+    // #120's two at its lower bound
     const struct { int64_t d; int issue; } ds[] = {
         {-3, 109}, {-80, 109}, {-81, 109},
-        {-P120_FLOOR + 1, 120}, {-P120_FLOOR, 120}};
+        {-P120_LOWER + 1, 120}, {-P120_LOWER, 120}};
     for (const auto &[d, issue] : ds) {
       char tag[64];
       snprintf(tag, sizeof tag, "#%d D %lld", issue,
                static_cast<long long>(d));
+      const size_t mark = commit_snaps.size();
       if (!p109_exchange(tag, PD_SET, d)) continue;
       char n[160];
       snprintf(n, sizeof n, "%s: the plane computes it", tag);
       expect(n, static_cast<uint64_t>(pdm.d), static_cast<uint64_t>(d));
       p109_expect_kept(tag, d, 0);
+      p120_expect_committed(tag, mark, d, true);
     }
     // the over-stated constants: true link L = 100 ns, each of the egress
     // and ingress constants 200 ns too large, so t4 - t1 is 400 ns short
@@ -8726,12 +8728,12 @@ class GptpEngineHarness {
   // at that exchange, and so does the most negative delay the datapath can
   // compute from the wire: t2's seconds field 0x80000000 (the fold takes
   // its low 32 bits signed) and t3 the largest fold, 0x7FFFFFFF s and
-  // 2^32 - 1 ns. The used and published value is still floored at
+  // 2^32 - 1 ns. The stored and published value is still floored at
   // -neighborPropDelayThresh (#109), and the next Follow_Up is not used.
   // Recovery is the ladder's: one good exchange is not enough, the second
   // restores asCapable (ASCAP_UP_C = 2)
-  void clear_ascapable_below_the_floor() {
-    const int64_t ds[] = {-P120_FLOOR - 1, -263, -300, -800, -801, -5000000};
+  void clear_ascapable_below_the_lower_bound() {
+    const int64_t ds[] = {-P120_LOWER - 1, -263, -300, -800, -801, -5000000};
     for (const int64_t d : ds) {
       char tag[64];
       snprintf(tag, sizeof tag, "#120 D %lld", static_cast<long long>(d));
@@ -8758,7 +8760,7 @@ class GptpEngineHarness {
       expect(n, pdm.d >= bound && pdm.d < -(1ll << 60), 1);
       p120_expect_cleared(tag, -P109_THRESH, mark, false);
       // its t3 is the far end of the next exchange's neighborRateRatio
-      // window, so that exchange computes far below the floor and is bad
+      // window, so that exchange computes far below the lower bound and is bad
       // too: the two-exchange ladder starts after it
       int good = 0;
       while (good < 6 && !(dut->pub_flags_o & FL_ASCAP)) {
@@ -8772,6 +8774,23 @@ class GptpEngineHarness {
     }
   }
 
+  //! #120: the first commit since `mark` that publishes `used`, as a
+  //! consumer sampling only commits sees the exchange: its asCapable is
+  //! `capable`, and it still names the peer's grandmaster and parent, so a
+  //! later commit (the peer's removal after a fall) cannot stand in for it
+  void p120_expect_committed(const char *tag, size_t mark, int64_t used,
+                             bool capable) {
+    char n[160];
+    const PubSnap *c =
+        first_commit_with_delay(mark, static_cast<uint32_t>(used));
+    snprintf(n, sizeof n, "%s: the commit publishing it %s asCapable", tag,
+             capable ? "keeps" : "clears");
+    expect(n, c != nullptr && ((c->flags & FL_ASCAP) != 0) == capable, 1);
+    snprintf(n, sizeof n, "%s: that commit names the peer grandmaster",
+             tag);
+    expect(n, c != nullptr && c->gm == P109_GM && c->parent == P109_SRC, 1);
+  }
+
   //! One exchange the peer answers normally, from wherever the port is,
   //! with the #109 grandmaster's intervals flowing. True if it ran
   bool p120_good_exchange() {
@@ -8783,7 +8802,7 @@ class GptpEngineHarness {
     return pdm.count == base + 1;
   }
 
-  //! The grades of a delay below the floor: asCapable falls at that
+  //! The grades of a delay below the lower bound: asCapable falls at that
   //! exchange, and the first commit since `mark` that publishes the used
   //! delay `used` carries it clear, as a consumer sampling only commits
   //! sees it; the engine publishes `used`, the next Follow_Up is not used
@@ -8794,11 +8813,7 @@ class GptpEngineHarness {
     char n[160];
     snprintf(n, sizeof n, "%s: asCapable falls", tag);
     expect(n, dut->pub_flags_o & FL_ASCAP, 0);
-    const PubSnap *c =
-        first_commit_with_delay(mark, static_cast<uint32_t>(used));
-    snprintf(n, sizeof n, "%s: the commit publishing it clears asCapable",
-             tag);
-    expect(n, c != nullptr && !(c->flags & FL_ASCAP), 1);
+    p120_expect_committed(tag, mark, used, false);
     snprintf(n, sizeof n, "%s: the engine publishes the used delay", tag);
     expect(n, dut->pub_pdelay_ns_o, static_cast<uint32_t>(used));
     const P109Pair pr = p109_pair(used, 0);

@@ -573,7 +573,7 @@ UTC_OFF_C = 37
 
 # ---- Milan v1.2 profile numbers --------------------------------------------
 NPD_HI_C = 800                  # neighborPropDelayThresh ns, 4.2.6.1.1
-NPD_LO_C = 150                  # #120, project floor: below -150 ns is bad
+NPD_LO_C = 150                  # #120, project lower bound: below -150 is bad
 ASCAP_UP_C = 2                  # exchanges to asCapable, 4.2.6.2.4 in [2,5]
 LOST_N_C = 3                    # allowedLostResponses, 802.1AS-2011 11.5.3
 # Figure 11-8 RESET increments lostResponses while it is at most
@@ -2278,16 +2278,16 @@ def _pdpost_verdict(p):
     rounds it (a mean of -150.5 ns is -151 ns and bad). #120: a delay below
     -NPD_LO_C is a bad exchange, the sign of D + NPD_LO_C set; this
     supersedes #109's rule that a negative delay of any magnitude is good.
-    The 150 ns floor is this project's: 802.1AS has no lower threshold, and
-    Milan v1.2 4.2.6.2.7 requires -80..0 ns to keep asCapable, so the floor
-    leaves 70 ns of margin. Above, as 802.1AS-2011 11.2.2 and Figure 11-8
-    have it, a delay that EXCEEDS neighborPropDelayThresh is bad: the sign
-    of D - (NPD_HI_C + 1) is clear. The -NPD_HI_C floor of D lies below
-    -NPD_LO_C, so it changes no verdict. The ISA has no branch on not-zero,
-    so the lower test compares its sign bit with 1. The one asCapable
-    setter, so it also arms the #68 link-up, and nothing else does: a rise,
-    which it tells by finding the flag clear, writes S_LOCK zero (see the
-    invariant at the scratch map).
+    The 150 ns lower bound is this project's: 802.1AS has no lower
+    threshold, and Milan v1.2 4.2.6.2.7 requires -80..0 ns to keep
+    asCapable, so the lower bound leaves 70 ns of margin. Above, as
+    802.1AS-2011 11.2.2 and Figure 11-8 have it, a delay that EXCEEDS
+    neighborPropDelayThresh is bad: the sign of D - (NPD_HI_C + 1) is
+    clear. The -NPD_HI_C floor of D lies below -NPD_LO_C, so it changes no
+    verdict. The ISA has no branch on not-zero, so the lower test compares
+    its sign bit with 1. The one asCapable setter, so it also arms the #68
+    link-up, and nothing else does: a rise, which it tells by finding the
+    flag clear, writes S_LOCK zero (see the invariant at the scratch map).
     Both verdicts mark the exchange answered, so that write leads."""
     p.emit("MOVE", rd=RT, ra=0, imm=1)
     p.emit("WRST", ra=RT, imm=RG_SCR | S_PDGOT, fmt=FMT_Q)  # it DID answer
