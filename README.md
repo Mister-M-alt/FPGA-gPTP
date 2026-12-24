@@ -99,5 +99,5 @@ Historical pages preserve dated engineering evidence.
 
 ## Development
 
-AI tools were used to help review and improve this project.
+AI tools helped review and improve this project.
 Architecture decisions, verification and testing are done by the maintainers.

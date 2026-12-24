@@ -783,6 +783,22 @@ class GptpEngineHarness {
       2ull * 40ull;
   static_assert(P100_LATE_NS == 15006181ull, "the #100 late bound");
 
+  //! The published face at this commit, as a consumer sampling only
+  //! commits sees it
+  void record_commit() {
+    PubSnap s{};
+    s.gm = dut->pub_gm_id_o;
+    s.parent = dut->pub_parent_id_o;
+    s.count = dut->pub_path_count_o;
+    s.cyc = cyc;
+    s.flags = dut->pub_flags_o;
+    s.pdelay = dut->pub_pdelay_ns_o;
+    s.head = pub_path_head();
+    for (unsigned k = 0; k < PATH_TAIL_SLOTS; k++)
+      s.tail[k] = pub_path_tail(k);
+    commit_snaps.push_back(s);
+  }
+
   void tick() {
     note_reset_release();
     if (auto_pend >= 0 && !ts_offer) {
@@ -828,19 +844,8 @@ class GptpEngineHarness {
     if (dut->pub_commit_o) commits_seen++;
     //! The record is bounded: a defect that commits on every cycle must
     //! fail its checks, not exhaust the host. A clean run commits hundreds.
-    if (dut->pub_commit_o && commit_snaps.size() < MAX_COMMIT_SNAPS) {
-      PubSnap s{};
-      s.gm = dut->pub_gm_id_o;
-      s.parent = dut->pub_parent_id_o;
-      s.count = dut->pub_path_count_o;
-      s.cyc = cyc;
-      s.flags = dut->pub_flags_o;
-      s.pdelay = dut->pub_pdelay_ns_o;
-      s.head = pub_path_head();
-      for (unsigned k = 0; k < PATH_TAIL_SLOTS; k++)
-        s.tail[k] = pub_path_tail(k);
-      commit_snaps.push_back(s);
-    }
+    if (dut->pub_commit_o && commit_snaps.size() < MAX_COMMIT_SNAPS)
+      record_commit();
     if (dut->phc_addend_we_o) {
       phc_adj = static_cast<int32_t>(dut->phc_addend_o);
       adj_seen.push_back(dut->phc_addend_o);
