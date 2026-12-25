@@ -74,6 +74,8 @@ The parent's gate refuses a submodule off its pin.
 
 It also reads the checkout, so commit every change first.
 
+Remove untracked or ignored C and C++ files too.
+
 Note the parent's staged pin, then stage the candidate:
 
 ```sh

@@ -39,8 +39,8 @@ diagrams-check:
 # its gptp-processor submodule. That gate refuses a submodule that is off the
 # parent's pin, so the parent's index must record this commit first. The gate
 # reads the checkout, so the checkout must also be exactly that commit: no
-# skip-worktree or assume-unchanged flag, an index equal to HEAD, and a
-# checkout equal to the index.
+# skip-worktree or assume-unchanged flag, an index equal to HEAD, a checkout
+# equal to the index, and no C or C++ file that HEAD lacks.
 #
 # PARENT is resolved once, physically, and every check and the gate use only
 # that path. The parent must be a worktree root that tracks the gate's two
@@ -49,6 +49,9 @@ diagrams-check:
 # edits the parent's index; it prints the step instead.
 PARENT ?= ..
 export PARENT
+# C and C++ files on disk but not in HEAD, untracked or ignored, are refused:
+# the gate reads some of them from disk (the shared harness header).
+PARENT_IDIOM_SOURCES = '*.c' '*.cc' '*.cpp' '*.h' '*.hh' '*.hpp'
 
 parent-idiom:
 	@here=$$(pwd -P); \
@@ -70,6 +73,11 @@ parent-idiom:
 	! git ls-files -v | grep -q '^[a-zS]' || dirty "clear every skip-worktree and assume-unchanged flag"; \
 	git diff --cached --quiet HEAD -- || dirty "commit or unstage every staged change"; \
 	git -c core.fsmonitor=false diff --quiet -- || dirty "commit or stash every change"; \
+	extra=$$( { git ls-files --others -- $(PARENT_IDIOM_SOURCES); \
+	  git ls-files --others --ignored --exclude-standard -- $(PARENT_IDIOM_SOURCES); } | sort -u); \
+	[ -z "$$extra" ] || { echo "parent-idiom: the gate can read C and C++ files that HEAD lacks;" \
+	  "remove or move these untracked or ignored files (make clean removes build outputs):" >&2; \
+	  printf '%s\n' "$$extra" | sed 's/^/  /' >&2; exit 2; }; \
 	[ -z "$$(git -C "$$parent" ls-files -u -- gptp-processor)" ] || \
 	  { echo "parent-idiom: the parent's gptp-processor entry is conflicted; resolve it first" >&2; exit 2; }; \
 	link=$$(git -C "$$parent" ls-files -s -- gptp-processor); \
