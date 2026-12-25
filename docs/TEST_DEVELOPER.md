@@ -68,9 +68,21 @@ Bare `make` leaves it out, since it needs the parent.
 
 The parent's gate refuses a submodule off its pin.
 
-So stage the candidate first: `git -C .. add gptp-processor`.
+It also reads the checkout, so commit every change first.
 
-Unstage it afterwards: `git -C .. restore --staged gptp-processor`.
+Note the parent's staged pin, then stage the candidate:
+
+```sh
+git -C .. ls-files -s gptp-processor
+git -C .. add gptp-processor
+make parent-idiom
+```
+
+Afterwards, stage the noted pin again:
+
+```sh
+git -C .. update-index --cacheinfo 160000,<noted pin>,gptp-processor
+```
 
 The engine suite's four passes are four make jobs.
 

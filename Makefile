@@ -37,18 +37,41 @@ diagrams-check:
 
 # The parent milan-fpga's C and C++ idiom gate also scans this repository,
 # its gptp-processor submodule. That gate refuses a submodule that is off the
-# parent's pin, so the parent's index must record this commit first. This
-# target checks that and prints the step; it never edits the parent's index.
+# parent's pin, so the parent's index must record this commit first. The gate
+# reads the checkout, so the checkout must also be exactly that commit.
+#
+# PARENT is resolved once, physically, and every check and the gate use only
+# that path. The parent is identified by what it tracks, not by its name: the
+# gate's two scripts, and a .gitmodules that maps both project processors,
+# with this checkout as its gptp-processor gitlink. The target never edits the
+# parent's index; it prints the step instead.
 PARENT ?= ..
+export PARENT
 
 parent-idiom:
-	@test -f "$(PARENT)/scripts/check_cpp_idiom.py" || \
-	  { echo "parent-idiom: PARENT=$(PARENT) is not a milan-fpga checkout" >&2; exit 2; }
-	@test "$$(cd "$(PARENT)/gptp-processor" 2>/dev/null && pwd -P)" = "$$(pwd -P)" || \
-	  { echo "parent-idiom: run it in $(PARENT)/gptp-processor, not here" >&2; exit 2; }
-	@test "$$(git -C "$(PARENT)" rev-parse :gptp-processor)" = "$$(git rev-parse HEAD)" || \
-	  { echo "parent-idiom: stage this commit first: git -C $(PARENT) add gptp-processor" >&2; exit 2; }
-	cd "$(PARENT)" && python3 scripts/check_cpp_idiom.py
+	@here=$$(pwd -P); \
+	parent=$$(cd -P -- "$${PARENT}" 2>/dev/null && pwd -P) || parent=; \
+	no_parent() { echo "parent-idiom: PARENT is not a milan-fpga worktree root: $$1" >&2; exit 2; }; \
+	[ -n "$$parent" ] || no_parent "it is not a directory"; \
+	[ "$$(git -C "$$parent" rev-parse --show-toplevel 2>/dev/null)" = "$$parent" ] || \
+	  no_parent "it is not the root of a Git worktree"; \
+	git -C "$$parent" ls-files --error-unmatch -- scripts/check_cpp_idiom.py \
+	  scripts/code_quality_scope.py .gitmodules > /dev/null 2>&1 || \
+	  no_parent "it does not track the C and C++ idiom gate"; \
+	for sub in gptp-processor protocol-processor; do \
+	  [ "$$(git -C "$$parent" config -f .gitmodules --get "submodule.$$sub.path")" = "$$sub" ] || \
+	    no_parent "its .gitmodules does not map $$sub"; \
+	done; \
+	link=$$(git -C "$$parent" ls-files -s -- gptp-processor); \
+	case "$$link" in 160000\ *) ;; *) no_parent "it has no gptp-processor gitlink";; esac; \
+	[ "$$(cd -P -- "$$parent/gptp-processor" 2>/dev/null && pwd -P)" = "$$here" ] || \
+	  { echo "parent-idiom: run it in the parent's gptp-processor checkout, not here" >&2; exit 2; }; \
+	git diff --quiet HEAD -- || \
+	  { echo "parent-idiom: the gate reads the checkout, so commit or stash every change first" >&2; exit 2; }; \
+	set -- $$link; \
+	[ "$$2" = "$$(git rev-parse HEAD)" ] || \
+	  { echo "parent-idiom: stage this commit first: git -C .. add gptp-processor" >&2; exit 2; }; \
+	cd -P -- "$$parent" && exec python3 scripts/check_cpp_idiom.py
 
 ooc:
 	python3 syn/ooc/check_ooc_clock.py --selftest
