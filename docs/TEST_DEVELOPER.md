@@ -57,9 +57,20 @@ No handwritten C harness exists.
 | `make -C bench/arty test` | MII timestamp-tag transport |
 | `make lint` | Engine and bench lint |
 | `make docs` | Documentation, status, constants and diagram gates |
+| `make parent-idiom` | The parent's C and C++ idiom gate |
 | `make` | Every required local gate |
 
 Bare `make` in parser, engine, gaskets and tsngen adds mutants.
+
+`make parent-idiom` runs in the parent's `gptp-processor` checkout.
+
+Bare `make` leaves it out, since it needs the parent.
+
+The parent's gate refuses a submodule off its pin.
+
+So stage the candidate first: `git -C .. add gptp-processor`.
+
+Unstage it afterwards: `git -C .. restore --staged gptp-processor`.
 
 The engine suite's four passes are four make jobs.
 
