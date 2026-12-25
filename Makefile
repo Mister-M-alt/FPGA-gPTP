@@ -38,13 +38,15 @@ diagrams-check:
 # The parent milan-fpga's C and C++ idiom gate also scans this repository,
 # its gptp-processor submodule. That gate refuses a submodule that is off the
 # parent's pin, so the parent's index must record this commit first. The gate
-# reads the checkout, so the checkout must also be exactly that commit.
+# reads the checkout, so the checkout must also be exactly that commit: no
+# skip-worktree or assume-unchanged flag, an index equal to HEAD, and a
+# checkout equal to the index.
 #
 # PARENT is resolved once, physically, and every check and the gate use only
-# that path. The parent is identified by what it tracks, not by its name: the
-# gate's two scripts, and a .gitmodules that maps both project processors,
-# with this checkout as its gptp-processor gitlink. The target never edits the
-# parent's index; it prints the step instead.
+# that path. The parent must be a worktree root that tracks the gate's two
+# scripts and a .gitmodules mapping both project processors. This is a local
+# convenience; the parent's CI stays the authoritative gate. The target never
+# edits the parent's index; it prints the step instead.
 PARENT ?= ..
 export PARENT
 
@@ -62,14 +64,17 @@ parent-idiom:
 	  [ "$$(git -C "$$parent" config -f .gitmodules --get "submodule.$$sub.path")" = "$$sub" ] || \
 	    no_parent "its .gitmodules does not map $$sub"; \
 	done; \
-	link=$$(git -C "$$parent" ls-files -s -- gptp-processor); \
-	case "$$link" in 160000\ *) ;; *) no_parent "it has no gptp-processor gitlink";; esac; \
 	[ "$$(cd -P -- "$$parent/gptp-processor" 2>/dev/null && pwd -P)" = "$$here" ] || \
 	  { echo "parent-idiom: run it in the parent's gptp-processor checkout, not here" >&2; exit 2; }; \
-	git diff --quiet HEAD -- || \
-	  { echo "parent-idiom: the gate reads the checkout, so commit or stash every change first" >&2; exit 2; }; \
+	dirty() { echo "parent-idiom: the gate reads the checkout, so it must be exactly HEAD: $$1" >&2; exit 2; }; \
+	! git ls-files -v | grep -q '^[a-zS]' || dirty "clear every skip-worktree and assume-unchanged flag"; \
+	git diff --cached --quiet HEAD -- || dirty "commit or unstage every staged change"; \
+	git -c core.fsmonitor=false diff --quiet -- || dirty "commit or stash every change"; \
+	[ -z "$$(git -C "$$parent" ls-files -u -- gptp-processor)" ] || \
+	  { echo "parent-idiom: the parent's gptp-processor entry is conflicted; resolve it first" >&2; exit 2; }; \
+	link=$$(git -C "$$parent" ls-files -s -- gptp-processor); \
 	set -- $$link; \
-	[ "$$2" = "$$(git rev-parse HEAD)" ] || \
+	[ "$$1 $$3" = "160000 0" ] && [ "$$2" = "$$(git rev-parse HEAD)" ] || \
 	  { echo "parent-idiom: stage this commit first: git -C .. add gptp-processor" >&2; exit 2; }; \
 	cd -P -- "$$parent" && exec python3 scripts/check_cpp_idiom.py
 

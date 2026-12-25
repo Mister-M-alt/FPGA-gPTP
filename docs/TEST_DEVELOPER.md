@@ -66,6 +66,10 @@ Bare `make` in parser, engine, gaskets and tsngen adds mutants.
 
 Bare `make` leaves it out, since it needs the parent.
 
+It is a local convenience; the parent's CI stays authoritative.
+
+Run it only from a real milan-fpga checkout.
+
 The parent's gate refuses a submodule off its pin.
 
 It also reads the checkout, so commit every change first.
