@@ -951,6 +951,26 @@ Its asCapable recommendation is deliberately not taken.
 
 A late pair moves no delay, ratio or ladder.
 
+### Neighbor rate ratio
+
+Two successive answered exchanges give the neighborRateRatio.
+
+Sound clocks and our trim keep it within 400 ppm.
+
+Beyond [488 ppm](#protocol-constants) the neighbor's clock has stepped (#126).
+
+That exchange counts as a lost response.
+
+The last good ratio and delay stay.
+
+The next ratio starts after the step.
+
+One step leaves asCapable standing.
+
+A lasting wrong ratio clears asCapable at the fifth exchange.
+
+A step below 0.5 ms passes as a rate.
+
 ### Link delay verdict
 
 Values here come from the [protocol constants](#protocol-constants).
@@ -1100,6 +1120,7 @@ Clauses without a prefix are IEEE 802.1AS-2011.
 | `LOST_CLEARS_AT_C` | 5 | Consecutive lost response that clears asCapable | 11.2.15, Figure 11-8 |
 | `NPD_HI_C` | 800 | neighborPropDelayThresh, ns | Milan 4.2.6.1.1 |
 | `NPD_LO_C` | 150 | Magnitude of the lowest good link delay, ns | Issue #120 (project lower bound) |
+| `NRR_SHIFT_C` | 20 | neighborRateRatio band, 2^(20 - 31), 488 ppm | Issue #126; B.1.1, B.1.2 |
 | `SYNC_RTO_MS_C` | 375 | syncReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `FU_RTO_MS_C` | 125 | followUpReceiptTimeout, ms | Milan 4.2.6.2.3, Table 4.2 |
 | `CEASE_N_C` | 3 | Successive multi-answered requests before the cease | Milan 4.2.6.2.5 |
