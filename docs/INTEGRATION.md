@@ -965,11 +965,31 @@ The last good ratio and delay stay.
 
 The next ratio starts after the step.
 
-One step leaves asCapable standing.
+A refused step leaves asCapable standing.
 
 A lasting wrong ratio clears asCapable at the fifth exchange.
 
-A step below 0.5 ms passes as a rate.
+A step within 0.49 ms per second passes unseen.
+
+The rate difference can raise that to 0.89 ms.
+
+Lost responses stretch the window to at most 4 s.
+
+So does one near a multiple of 2^34 ns.
+
+A missed step can still clear asCapable for 2 s.
+
+First contact and four lost responses give no ratio.
+
+Neither does a step of this clock.
+
+A step inside such an exchange is not refused.
+
+The band assumes an untrimmed LocalClock behind the neighbor's stamps.
+
+While pulling in, two trimmed clocks can differ 600 ppm.
+
+Five such exchanges in a row clear asCapable.
 
 ### Link delay verdict
 

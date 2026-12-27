@@ -23,12 +23,12 @@ Line numbers describe the current branch layout.
 | Seven state regions | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L20) | Engine suite |
 | Stable stalled transmission | [`KL_gptp_tx_slot`](../hdl/wire/KL_gptp_tx_slot.sv#L129) | Engine suite |
 | Committed publication | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L142) | Engine suite |
-| Microcode ROM depth | [`KL_gptp_ucpu`](../hdl/ucpu/KL_gptp_ucpu.sv#L105) | MicroCPU suite |
-| Sixteen registers | [`KL_gptp_ucpu`](../hdl/ucpu/KL_gptp_ucpu.sv#L113) | MicroCPU suite |
+| Microcode ROM depth | [`KL_gptp_ucpu`](../hdl/ucpu/KL_gptp_ucpu.sv#L106) | MicroCPU suite |
+| Sixteen registers | [`KL_gptp_ucpu`](../hdl/ucpu/KL_gptp_ucpu.sv#L114) | MicroCPU suite |
 | Python image generation | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
 | Media-dependent transmit flags | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine and tsngen suites |
 | Step-versus-slew policy | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
-| Registered policy slew level | [Port](../hdl/top/KL_gptp_engine.sv#L125), [word 2](../hdl/top/KL_gptp_engine.sv#L1304), [word 3](../hdl/top/KL_gptp_engine.sv#L1309), [policy](../hdl/ucode/gen_gptp_ucode.py#L1132) | Engine suite and named mutation controls |
+| Registered policy slew level | [Port](../hdl/top/KL_gptp_engine.sv#L125), [word 2](../hdl/top/KL_gptp_engine.sv#L1304), [word 3](../hdl/top/KL_gptp_engine.sv#L1309), [policy](../hdl/ucode/gen_gptp_ucode.py#L1138) | Engine suite and named mutation controls |
 | PHC rate envelope | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
 | Ignored receive flag bits | [`KL_gptp_rx_parser`](../hdl/wire/KL_gptp_rx_parser.sv#L521) | Engine suite |
 | C++ test harnesses | [`tb/verilator`](../tb/verilator) | `make` |

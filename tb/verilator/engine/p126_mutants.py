@@ -57,11 +57,22 @@ P126_MUTATIONS = [
     # a refused ratio is a bad exchange: asCapable falls at the first step
     ("a refused ratio clears asCapable at once", GENERATOR,
      LOST, "    p.emit(\"BR\", label=\"bad\")\n", steps(HELD)),
-    # the window keeps its start from before the step, so every later ratio
-    # holds the step as well and the fifth exchange clears asCapable
+    # a refused exchange must leave the last good ratio and delay alone
+    ("a refused ratio clears the last good ratio", GENERATOR,
+     LOST, "    p.emit(\"WRST\", ra=0, imm=RG_SCR | S_NRR, fmt=FMT_Q)\n" + LOST,
+     "#126 the kept ratio: its delay is the true one"),
+    ("a refused ratio is stored all the same", GENERATOR,
+     LOST, "    p.emit(\"WRST\", ra=RV, imm=RG_SCR | S_NRR, fmt=FMT_Q)\n" + LOST,
+     "#126 the kept ratio: its delay is the true one"),
+    ("a refused ratio clears the delay the Sync path uses", GENERATOR,
+     LOST,
+     "    p.emit(\"WRST\", ra=0, imm=RG_SCR | S_PDELAY, fmt=FMT_Q)\n" + LOST,
+     "#126 the kept delay: the offset uses it"),
+    # the window keeps its start from before the step, so the next ratios hold
+    # the step as well: more exchanges are lost than the one of the step
     ("the window does not start again after a step", GENERATOR,
      [(SAVE, ""), (NO_RATIO, NO_RATIO + SAVE)], None,
-     "#126 step 1000000 us between exchanges, answer in 21 us" + HELD),
+     "#126 step 10000 us between exchanges, answer in 10000 us" + HELD),
     # half the band refuses a neighbor two sound clocks can have
     ("the ratio band is 244 ppm", GENERATOR,
      [(SHIFT, "NRR_SHIFT_C = 19\n"), (DERIVED, UNCHECKED)], None,

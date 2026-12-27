@@ -406,7 +406,7 @@ S_FUORG = 9                              # 0xC2000001 (info-TLV org tail)
 S_MYPV = 10                              # our {p1, cq, p2, 16'0} vector
 S_PDGOT = 11                             # exchange seen since last req
 S_NR3, S_NR4, S_NRR = 12, 13, 14         # nrr window + Q2.30 ratio
-# S_NR4 is read only behind nonzero S_NR3. The rate-window save writes
+# S_NR4 is used only behind nonzero S_NR3. The rate-window save writes
 # both together, and a step clears S_NR3. No independent init is needed.
 S_INTG = 15                              # servo integrator, addend units
 S_T1, S_T4, S_TXQ_TMR = 16, 17, 18       # S_TXQ_TMR took the cell the one
@@ -635,8 +635,14 @@ assert PD_LATE_NS_C + 1 < (1 << 24), PD_LATE_NS_C   # one CMP immediate
 # one granule (B.1.2) for each of the four stamps over a window of at least
 # the 1 s request interval: 400.16 ppm. NRR_SHIFT_C is the narrowest band the
 # test in _pdpost_neighbor_rate_ratio can state that holds it: +-2^19 of
-# Q2.30, 488 ppm. So no ratio of two sound clocks is ever refused, and over
-# 1 s every step above 488 us + 400 ppm is seen, whatever the rates
+# Q2.30, 488 ppm. This takes the neighbor's stamps from its free LocalClock.
+# An accepted limit: a neighbor that trims the clock it stamps with, as this
+# plane does, can be 600 ppm away while both pull in; its ratios are refused
+# then, and five in a row clear asCapable.
+# Two kinds of step pass as a rate: one within 488 us per second of window,
+# give or take the rate difference (0.89 ms at most over 1 s; the window is up
+# to 4 s after lost responses), and one that close to a multiple of 2^34 ns,
+# 17.18 s, because the division takes the low 34 bits of t3 - prev3
 NRR_FAR_PPB_C = ((2 * LOCAL_CLOCK_PPM_C + RATE_PPM_C) * 1000
                  + 4 * LOCAL_CLOCK_GRAIN_NS_C)
 NRR_SHIFT_C = 20

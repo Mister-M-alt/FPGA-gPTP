@@ -22,7 +22,8 @@
 //                             DIVU: restoring 64/32 -> 64 quotient, one
 //                             bit per cycle. Divide-by-zero is µcode's
 //                             contract to guard; hardware returns an
-//                             all-ones-shaped quotient and does not trap.
+//                             all-ones-shaped quotient and does not trap
+//                             (the neighborRateRatio leg relies on that).
 //
 //                Differences from the base other than the two opcodes:
 //                the ROM is 1024 deep (UPC_W_C = 10 — event handlers, not

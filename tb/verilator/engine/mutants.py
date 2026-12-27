@@ -697,7 +697,7 @@ def named_verdict(answer: str, breaks: str, output: str,
     # same reason: each of those checks needs its own failing defect.
     if breaks.startswith(("#82 ", "#84 ", "#85 ", "#87 ", "#88 ", "#89 ",
                           "#90 ", "#91 ", "#94 ", "#100 ", "#106 ", "#107 ",
-                          "#109 ", "#116 ", "#120 ",
+                          "#109 ", "#116 ", "#120 ", "#126 ",
                           P1_PREFIX)) and answer == "caught":
         failed = [line for line in output.splitlines()
                   if line.startswith("FAIL ")]
