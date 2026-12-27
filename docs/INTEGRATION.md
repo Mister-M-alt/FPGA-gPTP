@@ -973,9 +973,9 @@ A step within 0.49 ms per second passes unseen.
 
 The rate difference can raise that to 0.89 ms.
 
-Lost responses stretch the window to at most 4 s.
+Steps near multiples of 2^34 ns pass unseen too.
 
-So does one near a multiple of 2^34 ns.
+Lost responses stretch the window to at most 4 s.
 
 A missed step can still clear asCapable for 2 s.
 
