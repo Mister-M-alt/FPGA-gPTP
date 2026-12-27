@@ -301,7 +301,21 @@
 //         two good exchanges, not one, restore asCapable
 // 64      #109: 800 ns keeps asCapable; 801 ns clears it, and the next
 //         Follow_Up is not used; so does the most positive delay the wire
-//         can make the datapath compute, above 2^60 ns
+//         can give beside an ordinary t3, above 2^59 ns
+// 65      #126: the neighbor's clock steps by 1 ms to 70,000 s, both ways,
+//         between two exchanges or inside one, with answers after 21.2 us
+//         and 10 ms: one ratio is refused, asCapable stands, and every
+//         published delay is the true one
+// 66      #126: a neighbor at +400 or -400 ppm, the most two sound clocks
+//         and this clock's trim can show: no ratio is refused
+// 67      #126: a neighbor at +600 or -600 ppm: every exchange is lost, the
+//         fifth clears asCapable, and it returns with the rate
+// 68      #126: first contact, on three fresh engines: a step between the
+//         first two exchanges, one inside the first, and a first exchange
+//         whose t2 and t3 are both far
+// 69      #126: what a refused exchange keeps: the next Sync pair uses the
+//         last good delay, and after four more lost responses, when no
+//         ratio can be formed, the answer uses the last good ratio
 //
 // A fourth pass (+not-gm-capable, an image built with --p1 255 and
 // --clock-accuracy 0xFE) runs only the phases a self publication passes
@@ -316,6 +330,7 @@
 // DUT's internals.
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -514,9 +529,32 @@ class GptpEngineHarness {
     run_the_mastership_wire_phases();
     run_the_rate_phases();
     run_the_negative_delay_phases();
+    run_the_neighbor_step_phases();
+    check_the_whole_run();
+  }
+
+  //! What every phase before has watched, judged once at the end
+  void check_the_whole_run() {
     hold_every_committed_path_coherent();
     keep_sync_ok_in_every_master_cycle();
     end_every_peer_path_with_thisclock();
+  }
+
+  //! #126, phases 65 to 69: the neighbor's clock steps or runs wrong
+  void run_the_neighbor_step_phases() {
+    hold_ascapable_across_a_neighbor_step();
+    take_every_rate_of_two_sound_clocks();
+    clear_ascapable_on_a_rate_no_sound_clock_has();
+    use_the_kept_delay();
+    use_the_kept_ratio();
+    GptpEngineHarness between(false);
+    between.meet_a_neighbor_that_steps(false);
+    GptpEngineHarness inside(false);
+    inside.meet_a_neighbor_that_steps(true);
+    GptpEngineHarness far(false);
+    far.meet_a_neighbor_with_far_stamps();
+    checks += between.checks + inside.checks + far.checks;
+    fails += between.fails + inside.fails + far.fails;
   }
 
   //! #94, phases 44 to 51: portEnabled, in file order
@@ -946,21 +984,37 @@ class GptpEngineHarness {
     int64_t d = 0;
     int count = 0;
     bool stale_skip = false;       // last window rejected as > 2^32 ns
+    bool refused = false;          // last ratio further from 1 than NRR_BAND
+    int answers = 0;               // pairs answered, refused ones included
+    int refusals = 0;
   };
+  //! the ratio 1 in Q2.30, and the band around it, 488 ppm: a ratio outside
+  //! is a step of the neighbor's clock
+  static constexpr uint64_t NRR_ONE = uint64_t{1} << 30;
+  static constexpr uint64_t NRR_BAND = uint64_t{1} << 19;
   PdelayModelState pdm;
 
   void model_exchange(uint64_t t1, uint64_t t2, uint64_t t3,
                       uint64_t t4) {
     pdm.stale_skip = false;
+    pdm.refused = false;
     if (pdm.nr3 != 0) {
       uint64_t num = t3 - pdm.nr3;
       uint64_t den = t4 - pdm.nr4;
-      if ((den >> 32) == 0 && (den & 0xFFFFFFFFull) != 0)
-        pdm.nrr = (num << 30) / (den & 0xFFFFFFFFull);
-      else
+      if ((den >> 32) == 0) {
+        const uint64_t ratio =
+            den != 0 ? (num << 30) / den : ~uint64_t{0};
+        pdm.refused = ratio + NRR_BAND < NRR_ONE ||
+                      ratio >= NRR_ONE + NRR_BAND;
+        if (!pdm.refused) pdm.nrr = ratio;
+      } else {
         pdm.stale_skip = true;
+      }
     }
     pdm.nr3 = t3; pdm.nr4 = t4;
+    pdm.answers++;
+    pdm.refusals += pdm.refused;
+    if (pdm.refused) return;       // a lost response: no delay, no verdict
     uint64_t turn = t4 - t1;
     uint64_t corr = turn;
     if (pdm.nrr != 0) {
@@ -1062,7 +1116,7 @@ class GptpEngineHarness {
   //! second response is RESET), so none of them feeds the pdelay model
   //! PD_EDGE answers at the #100 late bound, PD_LATE 1 ns past it.
   //! #109: PD_SET answers so that the computed delay is exactly pd_target;
-  //! PD_WIRE sends pd_t2_wire and pd_t3_wire as raw timestamp fields
+  //! PD_WIRE sends pd_t2_wire as raw timestamp fields
   enum PdMode { PD_OFF, PD_NORMAL, PD_NEG, PD_FAR, PD_SKIP, PD_SELF, PD_DUAL,
                 PD_DUP, PD_DUAL_LATE, PD_NOFU, PD_DUP3, PD_EDGE, PD_LATE,
                 PD_SET, PD_WIRE };
@@ -1070,7 +1124,6 @@ class GptpEngineHarness {
   //! a PTP Timestamp as sent: 48-bit seconds, 32-bit nanoseconds
   struct WireTs { uint64_t sec; uint32_t ns; };
   WireTs pd_t2_wire{0, 0};
-  WireTs pd_t3_wire{0, 0};
   //! the nanosecond count a receiver folds from `w` as the ROM does
   //! (e_full_ts): the low 32 bits of the seconds field taken signed (MULS is
   //! signed 32 x 32) times 1e9, plus the nanoseconds field, which nothing
@@ -1081,12 +1134,13 @@ class GptpEngineHarness {
   }
 
   //! #109: the residence time t3 - t2 for which the spec formula computes
-  //! exactly `d` from these stamps, the ratio window included (it reads t3)
-  uint64_t resid_for(uint64_t t1, uint64_t t2, uint64_t t4, int64_t d) {
+  //! exactly `d` from these stamps. It moves t2: a t3 moved that far would be
+  //! a step of the neighbor's clock (#126)
+  uint64_t resid_for(uint64_t t1, uint64_t t3, uint64_t t4, int64_t d) {
     uint64_t resid = 20000;
     for (int k = 0; k < 8; k++) {
       const PdelayModelState save = pdm;
-      model_exchange(t1, t2, t2 + resid, t4);
+      model_exchange(t1, t3 - resid, t3, t4);
       const int64_t got = pdm.d;
       pdm = save;
       if (got == d) break;
@@ -1098,8 +1152,26 @@ class GptpEngineHarness {
   size_t pd_seen = 0;
   int pd_self_sent = 0;             // PD_SELF pairs actually sent
 
+  //! #126: what the neighbor's clock has been stepped by, and its rate
+  //! beside the ordinary +122 ppm
+  int64_t peer_step = 0;
+  int64_t peer_extra_ppm = 0;
+  //! #126: a step the neighbor makes between its next t2 and t3
+  int64_t peer_step_inside = 0;
+  //! t4 - t1 of an ordinary answer
+  uint64_t pd_turn = 21200;
+
   uint64_t peer_ns(uint64_t ours) {
-    return 5000000ull + ours + (ours >> 13);
+    return 5000000ull + ours + (ours >> 13) + peer_step +
+           static_cast<int64_t>(ours) * peer_extra_ppm / 1000000;
+  }
+
+  //! Change the neighbor's rate at this moment, without a step
+  void set_peer_rate(int64_t ppm) {
+    const uint64_t now = phc();
+    const uint64_t before = peer_ns(now);
+    peer_extra_ppm = ppm;
+    peer_step += static_cast<int64_t>(before - peer_ns(now));
   }
 
   void service_pdelay() {
@@ -1139,8 +1211,13 @@ class GptpEngineHarness {
       if (pd_mode == PD_NEG) resid = 21300;   // D ~ -49: Milan 4.2.6.2.7
       if (pd_mode == PD_FAR) resid = 19200;   // D ~ +1001: over threshold
       uint64_t t3 = t2 + resid;
-      uint64_t t4 = t1 + 21200;
-      if (pd_mode == PD_SET) t3 = t2 + resid_for(t1, t2, t4, pd_target);
+      uint64_t t4 = t1 + pd_turn;
+      if (pd_turn != 21200)                // #126: a slower answer, 600 ns
+        t3 = peer_ns(t1 + 300 + pd_turn - 1200);
+      if (pd_mode == PD_SET) t2 = t3 - resid_for(t1, t3, t4, pd_target);
+      t3 += peer_step_inside;
+      peer_step += peer_step_inside;
+      peer_step_inside = 0;
       if (pd_mode == PD_EDGE || pd_mode == PD_LATE) {
         // #100: a response P100_LATE_NS after its request, or 1 ns later.
         // At the bound its residence keeps the corrected delay at 600 ns;
@@ -1152,7 +1229,7 @@ class GptpEngineHarness {
         t3 = t2 + (pdm.nrr != 0 ? (pdm.nrr * turn) >> 30 : turn) - trip;
       }
       const bool wire = pd_mode == PD_WIRE;
-      if (wire) { t2 = wire_ns(pd_t2_wire); t3 = wire_ns(pd_t3_wire); }
+      if (wire) t2 = wire_ns(pd_t2_wire);
       Frame f = ptp(0x3, seq, 0, 0x0200, 20);
       if (wire) { f.u48(pd_t2_wire.sec); f.u32(pd_t2_wire.ns); }
       else f.ts(t2);
@@ -1172,8 +1249,7 @@ class GptpEngineHarness {
         run(400);
       }
       Frame g = ptp(0xA, seq, 0, 0x0000, 20);
-      if (wire) { g.u48(pd_t3_wire.sec); g.u32(pd_t3_wire.ns); }
-      else g.ts(t3);
+      g.ts(t3);
       g.u64(OUR_CID); g.u16(1);
       send_frame(g.b, t4 + 1000);
       run(400);
@@ -7259,7 +7335,7 @@ class GptpEngineHarness {
   void complete_an_exchange_whose_own_t1_is_zero() {
     const uint16_t s2 = start_one_request_unstamped("D3b");
     const uint64_t b1 = 0ull;
-    const uint64_t b2 = 500ull;
+    const uint64_t b2 = peer_ns(b1 + 300);
     const uint64_t b4 = 21200ull;
     const uint64_t b3 = b2 + 20000ull;
     const uint32_t before_b = dut->pub_pdelay_ns_o;
@@ -8629,18 +8705,17 @@ class GptpEngineHarness {
   }
 
   //! One #109 trial: from a capable slave, the peer's next response makes
-  //! the plane compute `d` (PD_SET) or fold `t2w`/`t3w` (PD_WIRE); the
+  //! the plane compute `d` (PD_SET) or fold `t2w` (PD_WIRE); the
   //! intervals keep the grandmaster's Announce and Sync flowing until that
   //! exchange completes, and the peer answers normally afterwards. True if
   //! the exchange ran
   bool p109_exchange(const char *tag, PdMode mode, int64_t d,
-                     WireTs t2w = {0, 0}, WireTs t3w = {0, 0}) {
+                     WireTs t2w = {0, 0}) {
     char n[160];
     snprintf(n, sizeof n, "%s: runs from a capable slave", tag);
     expect(n, p109_ready(), 1);
     pd_target = d;
     pd_t2_wire = t2w;
-    pd_t3_wire = t3w;
     const int base = pdm.count;
     pd_mode = mode;
     for (int k = 0; k < 24 && pdm.count == base; k++)
@@ -8730,11 +8805,12 @@ class GptpEngineHarness {
   // #120: a computed delay below -150 ns is a bad exchange; this supersedes
   // #109's rule that every negative delay is good. The engine has no
   // filter, so -151, -263, -300, -800, -801 and -5 ms each clear asCapable
-  // at that exchange, and so does the most negative delay the datapath can
-  // compute from the wire: t2's seconds field 0x80000000 (the fold takes
-  // its low 32 bits signed) and t3 the largest fold, 0x7FFFFFFF s and
-  // 2^32 - 1 ns. The stored and published value is still floored at
-  // -neighborPropDelayThresh (#109), and the next Follow_Up is not used.
+  // at that exchange, and so does the most negative delay the wire can give
+  // beside an ordinary t3: t2's seconds field 0x80000000 (the fold takes its
+  // low 32 bits signed). A t3 that far off is a step of the neighbor's clock,
+  // whose exchange is lost (#126, phase 65). The stored and published value
+  // is still floored at -neighborPropDelayThresh (#109), and the next
+  // Follow_Up is not used.
   // Recovery is the ladder's: one good exchange is not enough, the second
   // restores asCapable (ASCAP_UP_C = 2)
   void clear_ascapable_below_the_lower_bound() {
@@ -8751,31 +8827,14 @@ class GptpEngineHarness {
     }
     const char *tag = "#120 the most negative delay of the wire";
     const WireTs t2w{0x80000000ull, 0u};
-    const WireTs t3w{0x7FFFFFFFull, 0xFFFFFFFFu};
     const size_t mark = commit_snaps.size();
-    if (p109_exchange(tag, PD_WIRE, 0, t2w, t3w)) {
-      // t3 - t2 = (2^32 - 1)(1e9 + 1), the widest the fold allows, and the
-      // correction is never negative, so no delay is more negative than
-      // -(t3 - t2) / 2
-      const int64_t bound = -2147483649647483648ll;
-      printf("INFO %s: computed %lld ns, the wire's bound %lld ns\n", tag,
-             static_cast<long long>(pdm.d), static_cast<long long>(bound));
+    if (p109_exchange(tag, PD_WIRE, 0, t2w)) {
+      printf("INFO %s: computed %lld ns\n", tag,
+             static_cast<long long>(pdm.d));
       char n[160];
-      snprintf(n, sizeof n, "%s: the plane computes below -2^60 ns", tag);
-      expect(n, pdm.d >= bound && pdm.d < -(1ll << 60), 1);
-      p120_expect_cleared(tag, -P109_THRESH, mark, false);
-      // its t3 is the far end of the next exchange's neighborRateRatio
-      // window, so that exchange computes far below the lower bound and is bad
-      // too: the two-exchange ladder starts after it
-      int good = 0;
-      while (good < 6 && !(dut->pub_flags_o & FL_ASCAP)) {
-        if (!p120_good_exchange()) break;
-        good++;
-      }
-      printf("INFO %s: asCapable back after %d exchanges\n", tag, good);
-      snprintf(n, sizeof n, "%s: asCapable back at the third exchange",
-               tag);
-      expect(n, good == 3 && (dut->pub_flags_o & FL_ASCAP), 1);
+      snprintf(n, sizeof n, "%s: the plane computes below -2^59 ns", tag);
+      expect(n, pdm.d < -(1ll << 59), 1);
+      p120_expect_cleared(tag, -P109_THRESH, mark);
     }
   }
 
@@ -8811,10 +8870,9 @@ class GptpEngineHarness {
   //! exchange, and the first commit since `mark` that publishes the used
   //! delay `used` carries it clear, as a consumer sampling only commits
   //! sees it; the engine publishes `used`, the next Follow_Up is not used
-  //! and steps nothing; then, with `ladder`, one good exchange leaves
-  //! asCapable clear and the second restores it
-  void p120_expect_cleared(const char *tag, int64_t used, size_t mark,
-                           bool ladder = true) {
+  //! and steps nothing; then one good exchange leaves asCapable clear and
+  //! the second restores it
+  void p120_expect_cleared(const char *tag, int64_t used, size_t mark) {
     char n[160];
     snprintf(n, sizeof n, "%s: asCapable falls", tag);
     expect(n, dut->pub_flags_o & FL_ASCAP, 0);
@@ -8824,7 +8882,6 @@ class GptpEngineHarness {
     const P109Pair pr = p109_pair(used, 0);
     snprintf(n, sizeof n, "%s: the next Follow_Up is not used", tag);
     expect(n, pr.consumed || pr.stepped, 0);
-    if (!ladder) return;
     snprintf(n, sizeof n, "%s: a first good exchange runs", tag);
     expect(n, p120_good_exchange(), 1);
     snprintf(n, sizeof n, "%s: one good exchange does not restore asCapable",
@@ -8840,10 +8897,10 @@ class GptpEngineHarness {
   // 800 ns keeps asCapable and is used; 801 ns exceeds
   // neighborPropDelayThresh (Milan v1.2 4.2.6.1.1), so the exchange is bad:
   // asCapable falls, and the next Follow_Up is not used and steps nothing.
-  // So is the most positive delay the wire can make the datapath compute,
-  // the mirror of phase 63's (t2 the largest fold, t3's seconds field
-  // 0x80000000): the verdict reads the sign of the whole 64-bit D - 801,
-  // and a narrower one would judge such a delay good
+  // So is the most positive delay the wire can give beside an ordinary t3,
+  // the mirror of phase 63's (t2 the largest fold): the verdict reads the
+  // sign of the whole 64-bit D - 801, and a narrower one would judge such a
+  // delay good
   void judge_the_threshold_at_800_and_801() {
     {
       const char *tag = "#109 D 800";
@@ -8869,18 +8926,17 @@ class GptpEngineHarness {
     judge_the_most_positive_delay_of_the_wire();
   }
 
-  //! #109: the most positive delay the wire can make the datapath compute
+  //! #109: the most positive delay the wire can give beside an ordinary t3
   //! is a bad exchange
   void judge_the_most_positive_delay_of_the_wire() {
     const char *tag = "#109 the most positive delay of the wire";
     const WireTs t2w{0x7FFFFFFFull, 0xFFFFFFFFu};
-    const WireTs t3w{0x80000000ull, 0u};
-    if (p109_exchange(tag, PD_WIRE, 0, t2w, t3w)) {
+    if (p109_exchange(tag, PD_WIRE, 0, t2w)) {
       printf("INFO %s: computed %lld ns\n", tag,
              static_cast<long long>(pdm.d));
       char n[160];
-      snprintf(n, sizeof n, "%s: the plane computes above 2^60 ns", tag);
-      expect(n, pdm.d > (1ll << 60), 1);
+      snprintf(n, sizeof n, "%s: the plane computes above 2^59 ns", tag);
+      expect(n, pdm.d > (1ll << 59), 1);
       snprintf(n, sizeof n, "%s: asCapable falls", tag);
       expect(n, dut->pub_flags_o & FL_ASCAP, 0);
       const P109Pair pr = p109_pair(P109_THRESH, 0);
@@ -8891,6 +8947,237 @@ class GptpEngineHarness {
            1);
   }
 
+
+  //! #126: run until `n` more pairs have been answered, refused ones included
+  bool p126_answers(int n) {
+    const int until = pdm.answers + n;
+    for (int k = 0; k < 24 * n && pdm.answers < until; k++) p109_interval();
+    run(4000);
+    return pdm.answers == until;
+  }
+
+  //! #126: every commit since `mark` keeps asCapable and publishes 600 ns,
+  //! to the nanosecond the integer ratio can round away
+  void p126_expect_held(const char *tag, size_t mark) {
+    char n[160];
+    bool capable = commit_snaps.size() > mark;
+    int64_t worst = 600;
+    for (size_t k = mark; k < commit_snaps.size(); k++) {
+      const PubSnap &c = commit_snaps[k];
+      capable = capable && (c.flags & FL_ASCAP) != 0;
+      const int64_t d = static_cast<int32_t>(c.pdelay);
+      if (std::abs(d - 600) > std::abs(worst - 600)) worst = d;
+    }
+    snprintf(n, sizeof n, "%s: asCapable stands in every commit", tag);
+    expect(n, capable, 1);
+    snprintf(n, sizeof n, "%s: every published delay is the true one", tag);
+    expect(n, static_cast<uint64_t>(std::abs(worst - 600) <= 1 ? 600 : worst),
+           600);
+  }
+
+  // ---- 65: #126, a step of the neighbor's clock is no rate ----------------
+  // The neighbor steps by 1 ms to 70,000 s, both ways, between two exchanges
+  // or between its t2 and t3, and answers after 21.2 us or 10 ms. The one
+  // exchange whose ratio window holds the step is lost: the port stays
+  // capable, and every delay it publishes is the true 600 ns. Seven answers
+  // follow a step of 1 s. The next window starts after the step: with an older
+  // start the ratios after it hold the step too, so more exchanges are lost
+  void hold_ascapable_across_a_neighbor_step() {
+    constexpr int64_t MS = 1000000;
+    const int64_t steps[] = {MS,        -MS,        10 * MS, -10 * MS,
+                             1000 * MS, -1000 * MS, 70000000 * MS,
+                             -70000000 * MS};
+    for (const uint64_t turn : {uint64_t{21200}, uint64_t{10000000}}) {
+      expect("#126 capable before the steps", p109_ready(), 1);
+      pd_turn = turn;
+      expect("#126 the slower answers run", p126_answers(2), 1);
+      for (const int64_t step : steps) {
+        for (const bool within : {false, true}) {
+          char tag[96];
+          snprintf(tag, sizeof tag, "#126 step %lld us %s, answer in %llu us",
+                   static_cast<long long>(step / 1000),
+                   within ? "inside an exchange" : "between exchanges",
+                   static_cast<unsigned long long>(turn / 1000));
+          const size_t mark = commit_snaps.size();
+          const int refusals = pdm.refusals;
+          (within ? peer_step_inside : peer_step) += step;
+          char n[160];
+          snprintf(n, sizeof n, "%s: the exchanges run", tag);
+          expect(n, p126_answers(step == 1000 * MS ? 7 : 2), 1);
+          snprintf(n, sizeof n, "%s: one ratio is refused", tag);
+          expect(n, pdm.refusals - refusals, 1);
+          p126_expect_held(tag, mark);
+        }
+      }
+    }
+    pd_turn = 21200;
+  }
+
+  // ---- 66: #126, every rate two sound clocks can have is a ratio ----------
+  // 100 ppm for each clock and 200 ppm for this clock's own trim make
+  // 400 ppm. The neighbor's ordinary rate is +122 ppm, so +278 and -522 ppm
+  // beside it are the two ends: no ratio is refused, and the delay stays
+  // right with answers after 10 ms, where 400 ppm are 2 us
+  void take_every_rate_of_two_sound_clocks() {
+    pd_turn = 10000000;
+    for (const int64_t ppm : {278, -522}) {
+      char tag[64];
+      snprintf(tag, sizeof tag, "#126 a neighbor at %lld ppm",
+               static_cast<long long>(ppm + 122));
+      expect("#126 capable before the rate", p109_ready(), 1);
+      set_peer_rate(ppm);
+      p126_answers(1);             // the window that holds the change
+      expect("#126 settled at the rate", p109_ready(), 1);
+      const size_t mark = commit_snaps.size();
+      const int refusals = pdm.refusals;
+      char n[160];
+      snprintf(n, sizeof n, "%s: the exchanges run", tag);
+      expect(n, p126_answers(6), 1);
+      snprintf(n, sizeof n, "%s: no ratio is refused", tag);
+      expect(n, pdm.refusals - refusals, 0);
+      p126_expect_held(tag, mark);
+      set_peer_rate(0);
+    }
+    pd_turn = 21200;
+  }
+
+  // ---- 67: #126, a clock that stays wrong is not hidden -------------------
+  // At +-600 ppm every ratio is refused, so every exchange is a lost
+  // response (802.1AS-2011 Figure 11-8): four keep asCapable, the fifth
+  // clears it, and it stays clear. Back at its ordinary rate the neighbor
+  // earns it again
+  void clear_ascapable_on_a_rate_no_sound_clock_has() {
+    for (const int64_t ppm : {478, -722}) {
+      char tag[64];
+      snprintf(tag, sizeof tag, "#126 a neighbor at %lld ppm",
+               static_cast<long long>(ppm + 122));
+      char n[160];
+      expect("#126 capable before the wrong rate", p109_ready(), 1);
+      set_peer_rate(ppm);
+      const uint64_t mark = pd_reqs_sent;
+      for (uint64_t k = 1; k <= 9; k++) {
+        expect("#126 a request goes out", wait_requests(mark + k, 4000000ull),
+               1);
+        run(2000);
+        if (k == 5) {
+          snprintf(n, sizeof n, "%s: four exchanges keep asCapable", tag);
+          expect(n, dut->pub_flags_o & FL_ASCAP, FL_ASCAP);
+        } else if (k == 6 || k == 9) {
+          snprintf(n, sizeof n, "%s: asCapable is clear %s", tag,
+                   k == 6 ? "at the fifth" : "and stays clear");
+          expect(n, dut->pub_flags_o & FL_ASCAP, 0);
+        }
+      }
+      set_peer_rate(0);
+      snprintf(n, sizeof n, "%s: asCapable returns with the rate", tag);
+      expect(n, wait_flags(FL_ASCAP, FL_ASCAP, 12000000ull), 1);
+    }
+  }
+
+  // ---- 68: #126, first contact with a neighbor that steps ------------------
+  // From power-up, so no ratio exists yet. A step between the first two
+  // exchanges loses the second one. A step inside the first exchange makes
+  // its delay wrong, and with no ratio nothing but the delay limits can
+  // judge it: a bad exchange. Either way asCapable takes one exchange longer
+  // and rises with the true delay
+  void meet_a_neighbor_that_steps(bool inside) {
+    const char *tag = inside ? "#126 first contact, step inside"
+                             : "#126 first contact, step between";
+    char n[160];
+    bring_the_engine_out_of_reset();
+    txts_idx(our_req_idx, T1);
+    auto_txts = true;
+    pd_seen = txf.size();
+    pd_mode = PD_NORMAL;
+    if (inside) peer_step_inside = 1000000000;
+    snprintf(n, sizeof n, "%s: the first exchange runs", tag);
+    expect(n, wait_exchanges(1, 6000000ull), 1);
+    run(4000);
+    if (!inside) peer_step += 1000000000;
+    while (pdm.answers < 2 && wait_requests(pd_reqs_sent + 1, 4000000ull))
+      run_svc(4000);
+    snprintf(n, sizeof n, "%s: not capable after two answers", tag);
+    expect(n, pdm.answers == 2 && (dut->pub_flags_o & FL_ASCAP) == 0, 1);
+    snprintf(n, sizeof n, "%s: asCapable rises", tag);
+    expect(n, wait_flags(FL_ASCAP, FL_ASCAP, 6000000ull), 1);
+    snprintf(n, sizeof n, "%s: at the third answer", tag);
+    expect(n, pdm.answers, 3);
+    snprintf(n, sizeof n, "%s: with the true delay", tag);
+    expect(n, std::abs(static_cast<int32_t>(dut->pub_pdelay_ns_o) - 600) <= 1,
+           1);
+  }
+
+  //! #126, first contact again: t2 is the wire's far fold and t3 lies 2^60 ns
+  //! ahead. No ratio exists yet, so the delay limits alone judge it: a bad
+  //! exchange, and the next ratio is refused
+  void meet_a_neighbor_with_far_stamps() {
+    const char *tag = "#126 first contact, far t2 and far t3";
+    char n[160];
+    bring_the_engine_out_of_reset();
+    txts_idx(our_req_idx, T1);
+    auto_txts = true;
+    pd_seen = txf.size();
+    pd_mode = PD_WIRE;
+    pd_t2_wire = WireTs{0x80000000ull, 0u};
+    peer_step_inside = int64_t{1} << 60;
+    snprintf(n, sizeof n, "%s: the first exchange runs", tag);
+    expect(n, wait_exchanges(1, 6000000ull), 1);
+    pd_mode = PD_NORMAL;
+    run(4000);
+    snprintf(n, sizeof n, "%s: the delay is out of its limits", tag);
+    expect(n, std::abs(pdm.d) > (int64_t{1} << 57), 1);
+    snprintf(n, sizeof n, "%s: not capable", tag);
+    expect(n, dut->pub_flags_o & FL_ASCAP, 0);
+    snprintf(n, sizeof n, "%s: asCapable rises", tag);
+    expect(n, wait_flags(FL_ASCAP, FL_ASCAP, 12000000ull), 1);
+    snprintf(n, sizeof n, "%s: with the true delay", tag);
+    expect(n, std::abs(static_cast<int32_t>(dut->pub_pdelay_ns_o) - 600) <= 1,
+           1);
+  }
+
+  // ---- 69: #126, a refused exchange keeps the last good delay and ratio ----
+  // The kept delay is the one the Sync path subtracts: a pair built for it
+  // measures offset 0
+  void use_the_kept_delay() {
+    expect("#126 capable before the kept delay", p109_ready(), 1);
+    const int64_t kept = pdm.d;
+    const int refusals = pdm.refusals;
+    const int until = pdm.answers + 1;
+    peer_step += 1000000000;
+    for (int k = 0; k < 24 && pdm.answers < until; k++) p109_interval();
+    run_svc(250000);
+    expect("#126 the kept delay: the ratio is refused",
+           pdm.refusals - refusals, 1);
+    const P109Pair pr = p109_pair(kept, 0);
+    expect("#126 the kept delay: the Sync pair is used",
+           pr.consumed && !pr.stepped, 1);
+    expect("#126 the kept delay: the offset uses it",
+           static_cast<uint32_t>(pr.off), 0);
+  }
+
+  // The kept ratio is used when the next answer can form none: the refused
+  // exchange and four lost responses leave a window over 2^32 ns, and with an
+  // answer after 10 ms a ratio of 1 in its place would be 610 ns off (the
+  // ordinary rate, +122 ppm)
+  void use_the_kept_ratio() {
+    expect("#126 capable before the kept ratio", p109_ready(), 1);
+    pd_turn = 10000000;
+    expect("#126 the kept ratio: the slower answers run", p126_answers(2), 1);
+    peer_step += 1000000000;
+    expect("#126 the kept ratio: the stepped answer runs", p126_answers(1), 1);
+    expect("#126 the kept ratio: its ratio is refused", pdm.refused, 1);
+    const uint64_t sent = pd_reqs_sent;
+    pd_mode = PD_OFF;
+    for (int k = 0; k < 80 && pd_reqs_sent < sent + 4; k++) p109_interval();
+    pd_mode = PD_NORMAL;
+    expect("#126 the kept ratio: an answer after four lost ones",
+           p126_answers(1), 1);
+    expect("#126 the kept ratio: it can form no ratio", pdm.stale_skip, 1);
+    expect("#126 the kept ratio: its delay is the true one",
+           std::abs(static_cast<int32_t>(dut->pub_pdelay_ns_o) - 600) <= 1, 1);
+    pd_turn = 21200;
+    expect("#126 capable again after the kept ratio", p109_ready(), 1);
+  }
 };
 
 }  // namespace

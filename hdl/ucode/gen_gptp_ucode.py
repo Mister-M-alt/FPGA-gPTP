@@ -342,6 +342,8 @@ ROM words on the same engine (zero RTL change):
     fixed-point ratio (OP_MULDIV earns its LUTs here), and the link
     delay becomes D = (nrr*(t4-t1) - (t3-t2)) / 2. Windows wider than
     2^32 ns (a silent peer) skip the update rather than divide stale.
+    #126: a ratio beyond what two sound clocks can have (NRR_SHIFT_C) is
+    a step of the neighbor's clock, and its exchange is a lost response.
 
 Publish flags: bit0 gm_present, bit1 am_gm, bit2 asCapable, bit3
 sync_ok. Every writer read-modify-writes so the verdicts compose.
@@ -404,7 +406,7 @@ S_FUORG = 9                              # 0xC2000001 (info-TLV org tail)
 S_MYPV = 10                              # our {p1, cq, p2, 16'0} vector
 S_PDGOT = 11                             # exchange seen since last req
 S_NR3, S_NR4, S_NRR = 12, 13, 14         # nrr window + Q2.30 ratio
-# S_NR4 is read only behind nonzero S_NR3. The rate-window save writes
+# S_NR4 is used only behind nonzero S_NR3. The rate-window save writes
 # both together, and a step clears S_NR3. No independent init is needed.
 S_INTG = 15                              # servo integrator, addend units
 S_T1, S_T4, S_TXQ_TMR = 16, 17, 18       # S_TXQ_TMR took the cell the one
@@ -626,6 +628,26 @@ PD_LATE_NS_C = (-(-(PD_TURNAROUND_MAX_NS_C + 2 * NPD_HI_C)
                   // 1_000_000)
                 + 2 * LOCAL_CLOCK_GRAIN_NS_C)
 assert PD_LATE_NS_C + 1 < (1 << 24), PD_LATE_NS_C   # one CMP immediate
+
+# A neighborRateRatio further from 1 than two clocks can be is no ratio: the
+# neighbor stepped its clock between the two responses. The most is the
+# LocalClock's +-100 ppm (B.1.1) of each side, plus this clock's trim, plus
+# one granule (B.1.2) for each of the four stamps over a window of at least
+# the 1 s request interval: 400.16 ppm. NRR_SHIFT_C is the narrowest band the
+# test in _pdpost_neighbor_rate_ratio can state that holds it: +-2^19 of
+# Q2.30, 488 ppm. This takes the neighbor's stamps from its free LocalClock.
+# An accepted limit: a neighbor that trims the clock it stamps with, as this
+# plane does, can be 600 ppm away while both pull in; its ratios are refused
+# then, and five in a row clear asCapable.
+# Two kinds of step pass as a rate: one within 488 us per second of window,
+# give or take the rate difference (0.89 ms at most over 1 s; the window is up
+# to 4 s after lost responses), and one that close to a multiple of 2^34 ns,
+# 17.18 s, because the division takes the low 34 bits of t3 - prev3
+NRR_FAR_PPB_C = ((2 * LOCAL_CLOCK_PPM_C + RATE_PPM_C) * 1000
+                 + 4 * LOCAL_CLOCK_GRAIN_NS_C)
+NRR_SHIFT_C = 20
+assert ((1 << (NRR_SHIFT_C - 2)) * 1_000_000_000 >> 30) < NRR_FAR_PPB_C \
+    <= ((1 << (NRR_SHIFT_C - 1)) * 1_000_000_000 >> 30), NRR_FAR_PPB_C
 
 # ---- what this run actually uses -------------------------------------------
 # Seeded from the constants above and MUTATED IN PLACE by the CLI and by
@@ -1717,20 +1739,16 @@ def _tmr_cease_rule(p):
     """Milan 4.2.6.2.5: while ceased, no requests; count the resume down,
     and start the cease on CEASE_N_C successive multi-answered intervals."""
     p.emit("RDST", rd=RA, imm=RG_SCR | S_CEASE, fmt=FMT_Q)
-    p.emit("CMP", ra=RA, rb=0, fmt=FMT_D, imm=1)
-    p.emit("BRS", cnd=BRS_Z, label="quiet")
-    p.emit("BR", label="storm_ck")
-    p.label("quiet")
+    p.emit("CMP", ra=RA, rb=0, fmt=FMT_D, imm=1)     # S_CEASE is 0 or 1
+    p.emit("BRS", cnd=BRS_LT, label="storm_ck")
     # the countdown to resume: reset-proof (scratch survives, the boot
     # re-arms this cadence), one beat per second
     p.emit("RDST", rd=RB, imm=RG_SCR | S_CEASECNT, fmt=FMT_Q)
     p.emit("ALU", rd=RB, ra=RB, rb=0, cnd=ALU_SUB, imm=1)
     p.emit("WRST", ra=RB, imm=RG_SCR | S_CEASECNT, fmt=FMT_Q)
     p.emit("CMP", ra=RB, rb=0, fmt=FMT_D, imm=0)
-    p.emit("BRS", cnd=BRS_Z, label="resume")
+    p.emit("BRS", cnd=BRS_Z, label=LB["RESUME"])
     p.emit("END")
-    p.label("resume")
-    p.emit("BR", label=LB["RESUME"])
     p.label("storm_ck")
     p.emit("RDST", rd=RB, imm=RG_SCR | S_IVMULTI, fmt=FMT_Q)
     p.emit("CMP", ra=RB, rb=0, fmt=FMT_D, imm=1)
@@ -2214,26 +2232,36 @@ def _pdpost_late_response(p):
 
 def _pdpost_neighbor_rate_ratio(p):
     """The nrr window (802.1AS-2011 11.2.15.3): Q2.30 (t3-prev3)/(t4-prev4),
-    skipped whenever the window is first, stale or zero. RD_ = t4."""
+    skipped whenever the window is first or stale. RD_ = t4. A zero window
+    divides to all ones, which is outside the band below.
+
+    A ratio outside 1 +- 2^(NRR_SHIFT_C - 31) is a step of the neighbor's
+    clock, not a rate, and this exchange is a lost response: the last good
+    ratio and delay stay, no verdict falls, and S_PDGOT stays clear, so the
+    next beat counts the loss. This pair is saved first, so the next window
+    starts after the step. A neighbor whose ratio stays outside loses
+    asCapable at the fifth exchange (LOST_CLEARS_AT_C)."""
     p.emit("RDST", rd=RA, imm=RG_SCR | S_NR3, fmt=FMT_Q)
-    p.emit("CMP", ra=RA, rb=0, fmt=FMT_Q, imm=0)
-    p.emit("BRS", cnd=BRS_Z, label="save")           # first exchange
-    p.emit("ALU", rd=RA, ra=RC, rb=RA, cnd=ALU_SUB)  # num = t3 - prev3
     p.emit("RDST", rd=RB, imm=RG_SCR | S_NR4, fmt=FMT_Q)
-    p.emit("ALU", rd=RB, ra=RD_, rb=RB, cnd=ALU_SUB)  # den = t4 - prev4
-    p.emit("ALU", rd=RT, ra=RB, rb=0, cnd=ALU_SHR, imm=32)
-    p.emit("CMP", ra=RT, rb=0, fmt=FMT_D, imm=0)
-    p.emit("BRS", cnd=BRS_Z, label="den32")
-    p.emit("BR", label="save")                       # stale window: skip
-    p.label("den32")
-    p.emit("CMP", ra=RB, rb=0, fmt=FMT_D, imm=0)
-    p.emit("BRS", cnd=BRS_Z, label="save")           # zero window
-    p.emit("ALU", rd=RA, ra=RA, rb=0, cnd=ALU_SHL, imm=30)
-    p.emit("MD", rd=RV, ra=RA, rb=RB, cnd=MD_DIVU)   # Q2.30 ratio
-    p.emit("WRST", ra=RV, imm=RG_SCR | S_NRR, fmt=FMT_Q)
-    p.label("save")
     p.emit("WRST", ra=RC, imm=RG_SCR | S_NR3, fmt=FMT_Q)
     p.emit("WRST", ra=RD_, imm=RG_SCR | S_NR4, fmt=FMT_Q)
+    p.emit("CMP", ra=RA, rb=0, fmt=FMT_Q, imm=0)
+    p.emit("BRS", cnd=BRS_Z, label="no_ratio")       # first exchange
+    p.emit("ALU", rd=RA, ra=RC, rb=RA, cnd=ALU_SUB)  # num = t3 - prev3
+    p.emit("ALU", rd=RB, ra=RD_, rb=RB, cnd=ALU_SUB)  # den = t4 - prev4
+    p.emit("ALU", rd=RT, ra=RB, rb=0, cnd=ALU_SHR, imm=32)
+    p.emit("CMP", ra=0, rb=RT, fmt=FMT_D)
+    p.emit("BRS", cnd=BRS_LT, label="no_ratio")      # stale window: skip
+    p.emit("ALU", rd=RA, ra=RA, rb=0, cnd=ALU_SHL, imm=30)
+    p.emit("MD", rd=RV, ra=RA, rb=RB, cnd=MD_DIVU)   # Q2.30 ratio
+    p.emit("ALU", rd=RT, ra=RV, rb=0, cnd=ALU_ADD, imm=1 << (NRR_SHIFT_C - 1))
+    p.emit("ALU", rd=RT, ra=RT, rb=0, cnd=ALU_SHR, imm=NRR_SHIFT_C)
+    p.emit("CMP", ra=RT, rb=0, fmt=FMT_Q, imm=1 << (30 - NRR_SHIFT_C))
+    p.emit("BRS", cnd=BRS_Z, label="a_ratio")
+    p.emit("END")                                    # a step: lost
+    p.label("a_ratio")
+    p.emit("WRST", ra=RV, imm=RG_SCR | S_NRR, fmt=FMT_Q)
+    p.label("no_ratio")
 
 
 def _pdpost_corrected_delay(p):

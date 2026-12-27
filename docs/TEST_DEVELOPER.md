@@ -266,6 +266,10 @@ Values here come from the [protocol constants](INTEGRATION.md#protocol-constants
 - Plants a missed release for each cut length.
 - Keeps a queued owner's context past a chaser.
 - Plants a release armed at every frame's EOF.
+- Holds asCapable and the delay across neighbor clock steps (#126).
+- Uses the kept delay and ratio after a refusal (#126).
+- Clears asCapable on a neighbor 600 ppm off.
+- Plants both a wider and a narrower rate ratio band.
 - Removes each Announce disqualification in its own mutant.
 - Ends every committed peer path with thisClock.
 - Rejects tied-low and early-clear slew indications.
