@@ -87,6 +87,7 @@ Keep every input synchronous to `clk_i`.
 | `rx_eof_i` | Input | Marks the final byte |
 | `rx_err_i` | Input | Refuses the frame from any byte |
 | `rx_ts_i[63:0]` | Input | Stable during the SOF transfer |
+| `rx_step_cnt_i[1:0]` | Input | `phc_step_cnt_o` when `rx_ts_i` was taken; stable with it |
 
 Parent sends preclassified `0x88F7` frames.
 
@@ -291,6 +292,11 @@ A change made while reset is held is not seen.
 | `phc_step_we_o` | Applies one phase step |
 | `phc_step_o[63:0]` | Carries signed phase adjustment nanoseconds |
 | `phc_slew_active_o` | Registered level covering transient policy correction |
+| `phc_step_cnt_o[1:0]` | Counts the PHC's steps, modulo 4 |
+
+| Input | Meaning |
+|---|---|
+| `phc_step_eff_i` | High in the clock at whose end the PHC steps |
 
 Treat each write-enable as a pulse.
 
@@ -350,6 +356,34 @@ Its real-counter regression uses an independent peer LocalClock.
 The parent integration test checks media and public counters.
 
 Count step pulses to count phase steps.
+
+### Our answer across a phase step
+
+Pdelay_Resp carries t2, and its Follow_Up carries t3.
+
+Their difference is wrong when the PHC steps in between.
+
+The neighbour cannot see that and computes a wrong delay.
+
+The engine therefore sends no Pdelay_Resp_Follow_Up for such an answer.
+
+The neighbour counts one lost response.
+
+Its next request is answered again.
+
+The parent has three duties:
+
+- Raise `phc_step_eff_i` for every step, whoever asked for it.
+- Store `phc_step_cnt_o` with each ingress time, in the same clock.
+- Return both together: `rx_ts_i` and `rx_step_cnt_i`.
+
+A step ahead of the arrival changes nothing.
+
+A step between launch and result also refuses the answer.
+
+Four steps within one answer would pass unseen.
+
+[milan-fpga issue #1337](https://github.com/kebag-logic/milan-fpga/issues/1337) records this rule.
 
 ### Step versus slew policy
 
@@ -1198,6 +1232,8 @@ So a turnaround within Milan's bound is never counted lost.
 - Drive portEnabled from the effective link.
 - Apply PHC pulses once.
 - Count each step pulse as one step.
+- Report every PHC step.
+- Keep the step count beside each ingress time.
 - Align the slew level with effective rate changes.
 - Derive addend envelopes from the generator clock.
 - Capture publication only on commit.

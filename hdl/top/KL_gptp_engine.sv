@@ -79,6 +79,9 @@ module KL_gptp_engine
     input  wire         rx_eof_i,
     input  wire         rx_err_i,
     input  wire  [63:0] rx_ts_i,       //! ingress timestamp, stable at sof
+    //! phc_step_cnt_o as it stood in the clock in which rx_ts_i was taken
+    //! from the PHC. It waits beside that time and comes with it at sof.
+    input  wire   [1:0] rx_step_cnt_i,
 
     //! TX byte face
     output logic        tx_valid_o,
@@ -120,6 +123,12 @@ module KL_gptp_engine
     output logic [31:0] phc_addend_o,
     output logic        phc_step_we_o,
     output logic [63:0] phc_step_o,
+    //! high in the clock at whose end the PHC takes a step, whoever asked
+    //! for it: an adjtime or a settime. The next clock reads the new time.
+    input  wire         phc_step_eff_i,
+    //! the steps the PHC has taken since reset, modulo 4. The parent stores
+    //! it with every ingress time and returns it as rx_step_cnt_i.
+    output logic  [1:0] phc_step_cnt_o,
     //! Policy correction level; rises on its decision, clears with the
     //! completing/replacement rate. Holds across missing Sync/asCapable loss.
     output logic        phc_slew_active_o,
@@ -424,6 +433,23 @@ module KL_gptp_engine
   logic [63:0] txts_r;
   logic [1:0]  rxts_len_r;
 
+  //! t2 and t3 of our answer to a Pdelay_Req are times of one clock only if
+  //! that clock took no step between them: t3 - t2 is wrong by a step in
+  //! between, and nothing in the frames shows it (milan-fpga #1337). So the
+  //! count of the PHC's steps follows t2 from the parent through the event
+  //! queue to the open answer, and an egress result that comes at another
+  //! count is one without a time. The TXLOST leg then retires the claim and
+  //! sends no Follow_Up: one lost response for the neighbour, which 802.1AS
+  //! allows. A step after the launch and before its result refuses a good
+  //! answer too. The count wraps at 4: the servo steps at most once per Sync.
+  logic [1:0]  phc_step_cnt_r;
+  logic [1:0]  rxsc_stage_r;
+  logic [1:0]  rxsc_commit_r;
+  logic [1:0]  resp_step_cnt_r;      //! the count that came with the open answer's t2
+  localparam logic [3:0] MT_PDRESP_C = 4'h3;
+  logic        resp_stepped_w;
+  assign phc_step_cnt_o = phc_step_cnt_r;
+
   //! The accepted egress result tuple. Its five fields are written by ONE
   //! condition, txts_accept_w, so an accepted result is atomic; ready stays
   //! low from that edge until the dispatch that consumes it, so a later
@@ -438,6 +464,8 @@ module KL_gptp_engine
   logic        txts_accept_w;
   assign txts_ready_o  = !txts_pend_r && rst_n;
   assign txts_accept_w = txts_valid_i && txts_ready_o;
+  assign resp_stepped_w = (txts_type_i == MT_PDRESP_C) &&
+                          (resp_step_cnt_r != phc_step_cnt_r);
 
   always_ff @(posedge clk_i) begin : ts_latch
     if (!rst_n) begin
@@ -447,15 +475,23 @@ module KL_gptp_engine
       rxts_bank_r[1] <= '0;
       txts_r         <= '0;
       rxts_len_r     <= 2'd0;
+      phc_step_cnt_r <= 2'd0;
+      rxsc_stage_r   <= 2'd0;
+      rxsc_commit_r  <= 2'd0;
     end else begin
+      if (phc_step_eff_i) phc_step_cnt_r <= phc_step_cnt_r + 2'd1;
       if (rx_valid_i) begin
         if (rx_sof_i)                rxts_len_r <= 2'd1;
         else if (rxts_len_r != 2'd3) rxts_len_r <= rxts_len_r + 2'd1;
       end
-      if (rx_valid_i && rx_sof_i) rxts_stage_r <= rx_ts_i;
+      if (rx_valid_i && rx_sof_i) begin
+        rxts_stage_r <= rx_ts_i;
+        rxsc_stage_r <= rx_step_cnt_i;
+      end
       if (rx_valid_i && rx_eof_i && !rx_sof_i && (rxts_len_r >= 2'd2)) begin
         rxts_bank_r[bank_sel_r] <= rxts_stage_r;
         rxts_commit_r           <= rxts_stage_r;
+        rxsc_commit_r           <= rxsc_stage_r;
       end
       //! one field of the accepted tuple; the tag fields are written from
       //! the same condition beside the pending flag below
@@ -587,7 +623,7 @@ module KL_gptp_engine
   //! an earlier response owns S_TXQ_RESP. Preserve the request's complete
   //! handler input beside its event until dispatch. This array shares the
   //! event queue's write/read pointers; non-Pdelay slots are don't-care.
-  (* ram_style = "distributed" *) logic [143:0] evq_pd_ctx_r [0:3];
+  (* ram_style = "distributed" *) logic [145:0] evq_pd_ctx_r [0:3];
   //! Announce qualification, BMCA and public PathTrace consume the frozen
   //! write-stream context above. At most one Announce may own it: later
   //! Announces are explicitly dropped and counted until the accepted handler
@@ -650,7 +686,7 @@ module KL_gptp_engine
       if (push_w) begin
         evq_r[evq_wp_r] <= push_data_w;
         if (pev_valid_w && (pev_code_w == EV_RX_PDREQ_C)) begin
-          evq_pd_ctx_r[evq_wp_r] <= {frame_cid_r, frame_pn_r,
+          evq_pd_ctx_r[evq_wp_r] <= {rxsc_commit_r, frame_cid_r, frame_pn_r,
                                       rxts_commit_r};
         end
         evq_wp_r        <= evq_wp_r + 2'd1;
@@ -672,7 +708,7 @@ module KL_gptp_engine
         txts_pend_r     <= 1'b1;
         txts_pend_seq_r <= txts_seq_i;
         txts_pend_type_r <= txts_type_i;
-        txts_pend_ok_r  <= txts_ok_i;
+        txts_pend_ok_r  <= txts_ok_i && !resp_stepped_w;
         txts_pend_gen_r <= txts_gen_i;
       end else if (txts_pop_w) begin
         txts_pend_r <= 1'b0;
@@ -777,6 +813,7 @@ module KL_gptp_engine
       disp_announce_r <= 1'b0;
       disp_pd_cid_r <= '0;
       disp_pd_pn_r <= '0;
+      resp_step_cnt_r <= 2'd0;
     end else begin
       if (txts_pop_w || (pop_w && !t2_stale_w) || pe_pop_w || t2_force_w)
         disp_valid_r <= 1'b1;
@@ -813,6 +850,10 @@ module KL_gptp_engine
         disp_announce_r <= (ev_head_w[39:32] == EV_RX_ANNOUNCE_C);
         disp_pd_cid_r <= evq_pd_ctx_r[evq_rp_r][143:80];
         disp_pd_pn_r  <= evq_pd_ctx_r[evq_rp_r][79:64];
+        //! no request is dispatched while an answer is open (pdreq_block_w),
+        //! so the count stays the open answer's own
+        if (ev_head_w[39:32] == EV_RX_PDREQ_C)
+          resp_step_cnt_r <= evq_pd_ctx_r[evq_rp_r][145:144];
         disp_ev_r    <= {24'd0, ev_head_w};
         disp_ts0_r   <= (ev_head_w[39:32] == EV_TX_TS_C) ? txts_r
                       : (ev_head_w[39:32] == EV_TMR_C)

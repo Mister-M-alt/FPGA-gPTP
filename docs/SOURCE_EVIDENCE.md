@@ -8,27 +8,27 @@ Line numbers describe the current branch layout.
 | Claim | Source evidence | Executable evidence |
 |---|---|---|
 | Single clock domain | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L66) | `make lint` |
-| Four instantiated blocks | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L211) | `make lint` |
+| Four instantiated blocks | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L220) | `make lint` |
 | Any-byte receive refusal | [`KL_gptp_rx_parser`](../hdl/wire/KL_gptp_rx_parser.sv) | Parser suite and named mutation controls |
 | Deferred receive event | [`KL_gptp_rx_parser`](../hdl/wire/KL_gptp_rx_parser.sv#L439) | Parser suite |
-| Four-entry event queue | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L585) | Engine suite |
-| Parser arbitration priority | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L612) | Engine suite |
-| Priority timestamp return | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L433) | Engine suite |
-| Accepted-beat result face | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L439) | Engine suite |
+| Four-entry event queue | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L621) | Engine suite |
+| Parser arbitration priority | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L648) | Engine suite |
+| Priority timestamp return | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L459) | Engine suite |
+| Accepted-beat result face | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L465) | Engine suite |
 | Explicit lost result | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
 | Retained Pdelay pairing context | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
-| Reset-backed pairing validity | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L293) | Engine suite |
-| Transmit admission credit | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L108) | Engine suite |
-| Eight timer slots | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L475) | Engine suite |
+| Reset-backed pairing validity | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L302) | Engine suite |
+| Transmit admission credit | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L111) | Engine suite |
+| Eight timer slots | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L511) | Engine suite |
 | Seven state regions | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L20) | Engine suite |
 | Stable stalled transmission | [`KL_gptp_tx_slot`](../hdl/wire/KL_gptp_tx_slot.sv#L129) | Engine suite |
-| Committed publication | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L142) | Engine suite |
+| Committed publication | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv#L151) | Engine suite |
 | Microcode ROM depth | [`KL_gptp_ucpu`](../hdl/ucpu/KL_gptp_ucpu.sv#L106) | MicroCPU suite |
 | Sixteen registers | [`KL_gptp_ucpu`](../hdl/ucpu/KL_gptp_ucpu.sv#L114) | MicroCPU suite |
 | Python image generation | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
 | Media-dependent transmit flags | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine and tsngen suites |
 | Step-versus-slew policy | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
-| Registered policy slew level | [Port](../hdl/top/KL_gptp_engine.sv#L125), [word 2](../hdl/top/KL_gptp_engine.sv#L1304), [word 3](../hdl/top/KL_gptp_engine.sv#L1309), [policy](../hdl/ucode/gen_gptp_ucode.py#L1138) | Engine suite and named mutation controls |
+| Registered policy slew level | [Port](../hdl/top/KL_gptp_engine.sv#L134), [word 2](../hdl/top/KL_gptp_engine.sv#L1345), [word 3](../hdl/top/KL_gptp_engine.sv#L1350), [policy](../hdl/ucode/gen_gptp_ucode.py#L1138) | Engine suite and named mutation controls |
 | PHC rate envelope | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite |
 | Ignored receive flag bits | [`KL_gptp_rx_parser`](../hdl/wire/KL_gptp_rx_parser.sv#L521) | Engine suite |
 | C++ test harnesses | [`tb/verilator`](../tb/verilator) | `make` |
@@ -44,6 +44,7 @@ Line numbers describe the current branch layout.
 | Port enable ends the cease | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite and named mutation controls |
 | Disabled port sends nothing | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv) | Engine suite and named mutation controls |
 | Disabled port withdraws an unstarted frame | [`KL_gptp_tx_slot`](../hdl/wire/KL_gptp_tx_slot.sv) | Engine suite and named mutation controls |
+| No answer across a PHC step | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv) | Engine suite and named mutation controls |
 | NOT_ENABLED dispatches first | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv) | Engine suite and named mutation controls |
 | NOT_ENABLED completes no exchange | [`gen_gptp_ucode.py`](../hdl/ucode/gen_gptp_ucode.py) | Engine suite and named mutation controls |
 | First sample is the port reference | [`KL_gptp_engine`](../hdl/top/KL_gptp_engine.sv) | Engine suite and named mutation controls |

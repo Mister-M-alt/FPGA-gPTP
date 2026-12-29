@@ -245,6 +245,8 @@ Values here come from the [protocol constants](INTEGRATION.md#protocol-constants
 - Keeps asCapable through losses short of [`LOST_CLEARS_AT_C`](INTEGRATION.md#protocol-constants).
 - Clears asCapable at that loss, in each loss shape.
 - Resets an exchange answered by duplicate responses.
+- Withholds an answer's Follow_Up when a PHC step crosses it.
+- Withholds it for requests that waited across that step.
 - Ends the multiple-responder cease on a port toggle.
 - Sends one request at once after each rise.
 - Clears asCapable at once on link loss.
