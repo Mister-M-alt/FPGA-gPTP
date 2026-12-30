@@ -79,9 +79,9 @@ module KL_gptp_engine
     input  wire         rx_eof_i,
     input  wire         rx_err_i,
     input  wire  [63:0] rx_ts_i,       //! ingress timestamp, stable at sof
-    //! phc_step_cnt_o as it stood in the clock in which rx_ts_i was taken
-    //! from the PHC. It waits beside that time and comes with it at sof.
-    input  wire   [1:0] rx_step_cnt_i,
+    //! high when the PHC has stepped since rx_ts_i was taken from it: a step
+    //! in any clock from that one to the clock before sof
+    input  wire         rx_ts_stale_i,
 
     //! TX byte face
     output logic        tx_valid_o,
@@ -126,9 +126,6 @@ module KL_gptp_engine
     //! high in the clock at whose end the PHC takes a step, whoever asked
     //! for it: an adjtime or a settime. The next clock reads the new time.
     input  wire         phc_step_eff_i,
-    //! the steps the PHC has taken since reset, modulo 4. The parent stores
-    //! it with every ingress time and returns it as rx_step_cnt_i.
-    output logic  [1:0] phc_step_cnt_o,
     //! Policy correction level; rises on its decision, clears with the
     //! completing/replacement rate. Holds across missing Sync/asCapable loss.
     output logic        phc_slew_active_o,
@@ -301,6 +298,14 @@ module KL_gptp_engine
   //! a pre-reset deferred pair as live. Validity is bit 0 of the write.
   logic t1v_valid_r, pdwait_valid_r;
 
+  //! Our own exchange, t1 to t4, across a step of the PHC, scratch words 44
+  //! (S_PDSTEP) and 12 (S_NR3) in gen_gptp_ucode.py. The servo writes both
+  //! for its own steps; a settime by software never passes the µcode. So
+  //! phc_step_eff_i sets both flags for every step. Word 44 reads as the
+  //! flag, which the next request clears: the exchange measures nothing.
+  //! Word 12 reads 0, no rate window, until a pair without a step is saved.
+  logic pdstep_r, nr3_void_r;
+
   //! The same idiom for the BTCA best record, scratch words 2 (S_BESTPV),
   //! 3 (S_BESTID) and 20 (S_BESTSRC). A reset leaves no port vector
   //! (802.1AS-2020 10.3.12, BEGIN), so a record retained in LUTRAM must not
@@ -435,20 +440,18 @@ module KL_gptp_engine
 
   //! t2 and t3 of our answer to a Pdelay_Req are times of one clock only if
   //! that clock took no step between them: t3 - t2 is wrong by a step in
-  //! between, and nothing in the frames shows it (milan-fpga #1337). So the
-  //! count of the PHC's steps follows t2 from the parent through the event
-  //! queue to the open answer, and an egress result that comes at another
-  //! count is one without a time. The TXLOST leg then retires the claim and
-  //! sends no Follow_Up: one lost response for the neighbour, which 802.1AS
-  //! allows. A step after the launch and before its result refuses a good
-  //! answer too. The count wraps at 4: the servo steps at most once per Sync.
-  logic [1:0]  phc_step_cnt_r;
-  logic [1:0]  rxsc_stage_r;
-  logic [1:0]  rxsc_commit_r;
-  logic [1:0]  resp_step_cnt_r;      //! the count that came with the open answer's t2
+  //! between, and nothing in the frames shows it (milan-fpga #1337). So a
+  //! flag follows t2 from the parent through the event queue to the open
+  //! answer, and any step on the way sets it: it cannot wrap, as a count of
+  //! the steps would. An egress result for a flagged answer is one without a
+  //! time. The TXLOST leg then retires the claim and sends no Follow_Up: one
+  //! lost response for the neighbour, which 802.1AS allows. A step after the
+  //! launch and before its result refuses a good answer too.
+  logic        rxts_stage_stale_r;
+  logic        rxts_commit_stale_r;
+  logic [3:0]  evq_stale_r;          //! beside evq_pd_ctx_r
+  logic        resp_stale_r;         //! the open answer's t2
   localparam logic [3:0] MT_PDRESP_C = 4'h3;
-  logic        resp_stepped_w;
-  assign phc_step_cnt_o = phc_step_cnt_r;
 
   //! The accepted egress result tuple. Its five fields are written by ONE
   //! condition, txts_accept_w, so an accepted result is atomic; ready stays
@@ -464,8 +467,6 @@ module KL_gptp_engine
   logic        txts_accept_w;
   assign txts_ready_o  = !txts_pend_r && rst_n;
   assign txts_accept_w = txts_valid_i && txts_ready_o;
-  assign resp_stepped_w = (txts_type_i == MT_PDRESP_C) &&
-                          (resp_step_cnt_r != phc_step_cnt_r);
 
   always_ff @(posedge clk_i) begin : ts_latch
     if (!rst_n) begin
@@ -475,23 +476,25 @@ module KL_gptp_engine
       rxts_bank_r[1] <= '0;
       txts_r         <= '0;
       rxts_len_r     <= 2'd0;
-      phc_step_cnt_r <= 2'd0;
-      rxsc_stage_r   <= 2'd0;
-      rxsc_commit_r  <= 2'd0;
+      rxts_stage_stale_r  <= 1'b0;
+      rxts_commit_stale_r <= 1'b0;
     end else begin
-      if (phc_step_eff_i) phc_step_cnt_r <= phc_step_cnt_r + 2'd1;
+      if (phc_step_eff_i) begin
+        rxts_stage_stale_r  <= 1'b1;
+        rxts_commit_stale_r <= 1'b1;
+      end
       if (rx_valid_i) begin
         if (rx_sof_i)                rxts_len_r <= 2'd1;
         else if (rxts_len_r != 2'd3) rxts_len_r <= rxts_len_r + 2'd1;
       end
       if (rx_valid_i && rx_sof_i) begin
         rxts_stage_r <= rx_ts_i;
-        rxsc_stage_r <= rx_step_cnt_i;
+        rxts_stage_stale_r <= rx_ts_stale_i || phc_step_eff_i;
       end
       if (rx_valid_i && rx_eof_i && !rx_sof_i && (rxts_len_r >= 2'd2)) begin
         rxts_bank_r[bank_sel_r] <= rxts_stage_r;
         rxts_commit_r           <= rxts_stage_r;
-        rxsc_commit_r           <= rxsc_stage_r;
+        rxts_commit_stale_r     <= rxts_stage_stale_r || phc_step_eff_i;
       end
       //! one field of the accepted tuple; the tag fields are written from
       //! the same condition beside the pending flag below
@@ -623,7 +626,7 @@ module KL_gptp_engine
   //! an earlier response owns S_TXQ_RESP. Preserve the request's complete
   //! handler input beside its event until dispatch. This array shares the
   //! event queue's write/read pointers; non-Pdelay slots are don't-care.
-  (* ram_style = "distributed" *) logic [145:0] evq_pd_ctx_r [0:3];
+  (* ram_style = "distributed" *) logic [143:0] evq_pd_ctx_r [0:3];
   //! Announce qualification, BMCA and public PathTrace consume the frozen
   //! write-stream context above. At most one Announce may own it: later
   //! Announces are explicitly dropped and counted until the accepted handler
@@ -682,11 +685,14 @@ module KL_gptp_engine
       txts_pend_type_r <= '0;
       txts_pend_ok_r  <= 1'b0;
       txts_pend_gen_r <= '0;
+      evq_stale_r     <= '0;
     end else begin
+      if (phc_step_eff_i) evq_stale_r <= '1;
       if (push_w) begin
         evq_r[evq_wp_r] <= push_data_w;
+        evq_stale_r[evq_wp_r] <= rxts_commit_stale_r || phc_step_eff_i;
         if (pev_valid_w && (pev_code_w == EV_RX_PDREQ_C)) begin
-          evq_pd_ctx_r[evq_wp_r] <= {rxsc_commit_r, frame_cid_r, frame_pn_r,
+          evq_pd_ctx_r[evq_wp_r] <= {frame_cid_r, frame_pn_r,
                                       rxts_commit_r};
         end
         evq_wp_r        <= evq_wp_r + 2'd1;
@@ -708,7 +714,8 @@ module KL_gptp_engine
         txts_pend_r     <= 1'b1;
         txts_pend_seq_r <= txts_seq_i;
         txts_pend_type_r <= txts_type_i;
-        txts_pend_ok_r  <= txts_ok_i && !resp_stepped_w;
+        txts_pend_ok_r  <= txts_ok_i &&
+                           !((txts_type_i == MT_PDRESP_C) && resp_stale_r);
         txts_pend_gen_r <= txts_gen_i;
       end else if (txts_pop_w) begin
         txts_pend_r <= 1'b0;
@@ -813,8 +820,9 @@ module KL_gptp_engine
       disp_announce_r <= 1'b0;
       disp_pd_cid_r <= '0;
       disp_pd_pn_r <= '0;
-      resp_step_cnt_r <= 2'd0;
+      resp_stale_r <= 1'b0;
     end else begin
+      if (phc_step_eff_i) resp_stale_r <= 1'b1;
       if (txts_pop_w || (pop_w && !t2_stale_w) || pe_pop_w || t2_force_w)
         disp_valid_r <= 1'b1;
       else if (!disp_ready_w)  disp_valid_r <= 1'b0;   // accepted
@@ -851,9 +859,9 @@ module KL_gptp_engine
         disp_pd_cid_r <= evq_pd_ctx_r[evq_rp_r][143:80];
         disp_pd_pn_r  <= evq_pd_ctx_r[evq_rp_r][79:64];
         //! no request is dispatched while an answer is open (pdreq_block_w),
-        //! so the count stays the open answer's own
+        //! so the flag stays the open answer's own
         if (ev_head_w[39:32] == EV_RX_PDREQ_C)
-          resp_step_cnt_r <= evq_pd_ctx_r[evq_rp_r][145:144];
+          resp_stale_r <= evq_stale_r[evq_rp_r] || phc_step_eff_i;
         disp_ev_r    <= {24'd0, ev_head_w};
         disp_ts0_r   <= (ev_head_w[39:32] == EV_TX_TS_C) ? txts_r
                       : (ev_head_w[39:32] == EV_TMR_C)
@@ -1094,6 +1102,10 @@ module KL_gptp_engine
           st_rd_mux_w = 64'd0;
         else if ((st_addr_w[5:0] == 6'd38) && !pdwait_valid_r)
           st_rd_mux_w = 64'd0;
+        else if (st_addr_w[5:0] == 6'd44)
+          st_rd_mux_w = {63'd0, pdstep_r};
+        else if ((st_addr_w[5:0] == 6'd12) && nr3_void_r)
+          st_rd_mux_w = 64'd0;
         else if (((st_addr_w[5:0] == 6'd2) && !best_pv_valid_r) ||
                  ((st_addr_w[5:0] == 6'd3) && !best_id_valid_r) ||
                  ((st_addr_w[5:0] == 6'd20) && !best_src_valid_r))
@@ -1184,6 +1196,8 @@ module KL_gptp_engine
       resp_claim_valid_r <= 1'b0;
       t1v_valid_r        <= 1'b0;
       pdwait_valid_r     <= 1'b0;
+      pdstep_r           <= 1'b0;
+      nr3_void_r         <= 1'b0;
       best_pv_valid_r    <= 1'b0;
       best_id_valid_r    <= 1'b0;
       best_src_valid_r   <= 1'b0;
@@ -1255,6 +1269,12 @@ module KL_gptp_engine
               t1v_valid_r <= st_wdata_w[0];
             if (st_addr_w[5:0] == 6'd38)
               pdwait_valid_r <= st_wdata_w[0];
+            // Slots mirror S_PDSTEP=44, written 0 or 1, and S_NR3=12. A time
+            // saved while the flag stands may be from before the step.
+            if (st_addr_w[5:0] == 6'd44)
+              pdstep_r <= st_wdata_w[0];
+            if (st_addr_w[5:0] == 6'd12)
+              nr3_void_r <= pdstep_r;
             // Slots mirror S_BESTPV=2, S_BESTID=3 and S_BESTSRC=20.
             if (st_addr_w[5:0] == 6'd2)
               best_pv_valid_r <= 1'b1;
@@ -1378,6 +1398,12 @@ module KL_gptp_engine
       if (!port_en_r) begin
         tmr_claim_valid_r  <= 1'b0;
         resp_claim_valid_r <= 1'b0;
+      end
+
+      //! Our own exchange and a step: after the writes above, so it wins.
+      if (phc_step_eff_i) begin
+        pdstep_r   <= 1'b1;
+        nr3_void_r <= 1'b1;
       end
 
       // gather: atomic millisecond snapshot

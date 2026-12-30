@@ -547,7 +547,7 @@ MUTATIONS = [
     *P109_MUTATIONS,                                  # #109: p109_mutants.py
     *P116_MUTATIONS,                                  # #116: p116_mutants.py
     *P126_MUTATIONS,                                  # #126: p126_mutants.py
-    *P1337_MUTATIONS,                                 # milan-fpga #1337: p1337_mutants.py
+    *P1337_MUTATIONS,                                 # milan-fpga #1337, #1343: p1337_mutants.py
     ("dispatch ignores a busy serializer", "top/KL_gptp_engine.sv",
      "                 disp_ready_w && ser_idle_w && !disp_valid_r;",
      "                 disp_ready_w && !disp_valid_r;",
