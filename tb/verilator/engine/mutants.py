@@ -700,7 +700,7 @@ def named_verdict(answer: str, breaks: str, output: str,
     if breaks.startswith(("#82 ", "#84 ", "#85 ", "#87 ", "#88 ", "#89 ",
                           "#90 ", "#91 ", "#94 ", "#100 ", "#106 ", "#107 ",
                           "#109 ", "#116 ", "#120 ", "#126 ",
-                          P1_PREFIX)) and answer == "caught":
+                          "#1337 ", "#1343 ", P1_PREFIX)) and answer == "caught":
         failed = [line for line in output.splitlines()
                   if line.startswith("FAIL ")]
         missed = [want for want in breaks.split(" | ")
