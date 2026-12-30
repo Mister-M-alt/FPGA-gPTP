@@ -107,6 +107,11 @@ P1337_MUTATIONS = [
     ("a pair from before the step starts a rate window", ENGINE,
      "nr3_void_r <= pdstep_r;", "nr3_void_r <= 1'b0;",
      "#1343 after a settime at 20412: the delay is measured"),
+    # the one clock in which the pair is saved
+    ("a settime loses against the saving of the pair", ENGINE,
+     "        nr3_void_r <= 1'b1;\n",
+     "        if (!(st_we_w && (st_addr_w[5:0] == 6'd12))) nr3_void_r <= 1'b1;\n",
+     "#1343 after a settime at 20426: the delay is measured"),
     ("no rate window ever starts again", ENGINE,
      "nr3_void_r <= pdstep_r;", "nr3_void_r <= nr3_void_r;",
      RATE),

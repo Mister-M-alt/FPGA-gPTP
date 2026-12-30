@@ -9414,6 +9414,9 @@ class GptpEngineHarness {
   static constexpr int P1343_FU = P1343_RESP + 200;
   static constexpr int P1343_FU_LAST = P1343_FU + 67;
   static constexpr int P1343_END = P1343_FU + 1200;
+  //! the clock in which the engine saves the exchange's pair of times, from
+  //! which the next rate window starts: a settime in it must still count
+  static constexpr int P1343_SAVE = P1343_FU_LAST + 159;
   static constexpr int P1343_NEVER = -1;
   int64_t p1343_set = 0;               // the sum of the settimes, ns
   int64_t p1343_kept = 0;              // the delay of the last measurement
@@ -9544,8 +9547,10 @@ class GptpEngineHarness {
                    : std::llabs(p1343_delay() - 640) <= 1, 1);
     }
     //! a settime after the Follow_Up: before, while and after the engine
-    //! judges the exchange, which has all its times. It may count or not
-    for (int at = P1343_FU_LAST + 1; at < P1343_END; at += 12) {
+    //! judges the exchange, which has all its times. It may count or not.
+    //! Every twelfth clock, and each one around the saving of the pair
+    for (int at = P1343_FU_LAST + 1; at <= P1343_FU_LAST + 192;
+         at += at >= P1343_SAVE - 7 && at < P1343_SAVE + 6 ? 1 : 12) {
       const int64_t step = at % 2 ? 400000 : -400000;
       const int64_t d = p1343_kept > 610 ? 600 : 620;
       snprintf(n, sizeof n, "#1343 settime at %d: the exchange runs", at);
@@ -9555,7 +9560,6 @@ class GptpEngineHarness {
                     std::llabs(p1343_delay() - d) <= 1, 1);
       snprintf(n, sizeof n, "a settime at %d", at);
       p1343_measures(n, d == 600 ? 620 : 600);
-      if (at > P1343_FU_LAST + 180) break;
     }
     //! the rate is measured again after them all: with the ratio of before,
     //! 200 ppm less would show as a delay that is wrong by 1 us

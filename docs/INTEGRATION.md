@@ -211,6 +211,18 @@ After a reset, never return a result from before it.
 
 The engine cannot tell it from a new one.
 
+The same holds across a port disable.
+
+Return every owed result before the port is enabled again.
+
+A later one can time a new answer wrongly.
+
+That needs the same `sequenceId` in both requests.
+
+milan-fpga's gPTP plane does not guarantee this yet.
+
+[milan-fpga issue #1347](https://github.com/kebag-logic/milan-fpga/issues/1347) records the gap.
+
 Cross times from another clock by handshake or FIFO.
 
 ## Transmit admission credit
@@ -347,8 +359,7 @@ Each step pulse is exactly one phase step.
 
 ### Peer delay across a phase step
 
-Any step invalidates the crossing rate-estimation history.
-It does not matter who asked for the step.
+Any step, whoever asked, invalidates the crossing rate-estimation history.
 It retains the last valid ratio and link delay.
 The next clean exchange seeds a new rate window.
 A complete overlapping exchange still proves peer liveness.
@@ -402,6 +413,10 @@ A copy in another clock is old as well.
 Mark steps from the clock when the PHC held it.
 
 The clock that stores the time is too late.
+
+When in doubt, mark the time.
+
+That costs one lost response, never a wrong delay.
 
 Tied inputs are not reported:
 
