@@ -31,10 +31,9 @@ REQUIRED = {
         "phc_addend_we_o",
         "phc_step_we_o",
         "phc_slew_active_o",
-        # the count of PHC steps that follows t2 (milan-fpga #1337)
+        # the mark of a time that a PHC step made stale (milan-fpga #1337)
         "phc_step_eff_i",
-        "phc_step_cnt_o",
-        "rx_step_cnt_i",
+        "rx_ts_stale_i",
         "gx_data_r <= {32'd0, ms_now_w};",
         # the accepted-beat result face and the admission credit (#31)
         "txts_ready_o",
@@ -52,10 +51,9 @@ REQUIRED = {
         ".phc_addend_we_o",
         ".phc_step_we_o",
         ".phc_slew_active_o",
-        "rxsc_r <= phc_step_cnt_w;",
+        "rxts_stale_r <= phc_step_we_w;",
         ".phc_step_eff_i",
-        ".phc_step_cnt_o",
-        ".rx_step_cnt_i",
+        ".rx_ts_stale_i",
         ".txts_ready_o",
         ".txts_ok_i",
         ".txts_gen_i",
