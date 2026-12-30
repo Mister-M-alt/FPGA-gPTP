@@ -316,6 +316,21 @@
 // 69      #126: what a refused exchange keeps: the next Sync pair uses the
 //         last good delay, and after four more lost responses, when no
 //         ratio can be formed, the answer uses the last good ratio
+// 70      milan-fpga #1337: a step of the PHC between a peer's Pdelay_Req
+//         (t2) and our Pdelay_Resp's launch (t3): in every clock of the
+//         request, then in every seventh until long after the accepted
+//         result. The answer stays without its Follow_Up, its claim is
+//         retired, and the next request is answered in full. A step before
+//         the arrival or after the result changes nothing
+// 71      milan-fpga #1337: the same for requests that wait: one in the
+//         parent, which tells that its time is stale, and three in the
+//         event queue behind an open answer; two with no clock between
+//         them; and up to 256 steps in one exchange
+// 72      milan-fpga #1343: software sets the PHC inside our own exchange,
+//         from the request's launch to the end of the Follow_Up. The last
+//         good delay and asCapable stay, however many exchanges in a row.
+//         A settime at any later moment leaves the next exchange right:
+//         its ratio window does not reach back over the step
 //
 // A fourth pass (+not-gm-capable, an image built with --p1 255 and
 // --clock-accuracy 0xFE) runs only the phases a self publication passes
@@ -547,14 +562,18 @@ class GptpEngineHarness {
     clear_ascapable_on_a_rate_no_sound_clock_has();
     use_the_kept_delay();
     use_the_kept_ratio();
+    withhold_the_answer_a_step_falls_into();
+    withhold_the_answers_of_waiting_requests();
     GptpEngineHarness between(false);
     between.meet_a_neighbor_that_steps(false);
     GptpEngineHarness inside(false);
     inside.meet_a_neighbor_that_steps(true);
     GptpEngineHarness far(false);
     far.meet_a_neighbor_with_far_stamps();
-    checks += between.checks + inside.checks + far.checks;
-    fails += between.fails + inside.fails + far.fails;
+    GptpEngineHarness own(false);
+    own.keep_the_delay_across_our_own_settime();
+    checks += between.checks + inside.checks + far.checks + own.checks;
+    fails += between.fails + inside.fails + far.fails + own.fails;
   }
 
   //! #94, phases 44 to 51: portEnabled, in file order
@@ -800,6 +819,11 @@ class GptpEngineHarness {
   uint64_t slew_early_clears = 0;
   std::vector<bool> slew_at_step;
 
+  //! a settime or an adjtime by another master than this engine
+  static constexpr int64_t FOREIGN_STEP_NS = 10000000;
+  int64_t foreign_step_ns = FOREIGN_STEP_NS;
+  bool foreign_step = false;
+
   uint64_t phc() { return static_cast<uint64_t>(phc_acc >> 24); }
 
   //! #100: the cycle of the first edge with rst_n high after it was low
@@ -850,6 +874,13 @@ class GptpEngineHarness {
       }
     }
     drive_result_face();
+    //! the PHC takes the engine's step at the end of its strobe's clock, and
+    //! a step of another master where a phase asks for one (milan-fpga #1337)
+    dut->phc_step_eff_i = dut->phc_step_we_o || foreign_step;
+    if (foreign_step)
+      phc_acc += static_cast<unsigned __int128>(
+          static_cast<__int128>(foreign_step_ns) * (1 << 24));
+    foreign_step = false;
     dut->clk_i = 0; dut->eval();
     if (bool(dut->phc_slew_active_o) != slew_previous) slew_async_changes++;
     //! the accepted beat is sampled where the engine samples it
@@ -940,9 +971,15 @@ class GptpEngineHarness {
       expect("the result face keeps accepting", 0, 1);
   }
 
-  void send_frame(const std::vector<uint8_t> &bytes, uint64_t rx_ts) {
+  //! `stale`: the PHC stepped while the frame waited in the parent, which
+  //! tells it with the frame's time (milan-fpga #1337). It is a statement
+  //! about the first octet only: after it, the input says the opposite.
+  void send_frame(const std::vector<uint8_t> &bytes, uint64_t rx_ts,
+                  bool stale = false) {
     dut->rx_ts_i = rx_ts;
+    dut->rx_ts_stale_i = stale;
     for (size_t i = 0; i < bytes.size(); i++) {
+      if (i == 1) dut->rx_ts_stale_i = !stale;
       dut->rx_valid_i = 1;
       dut->rx_data_i = bytes[i];
       dut->rx_sof_i = (i == 0);
@@ -1597,6 +1634,7 @@ class GptpEngineHarness {
     dut->rst_n = 0;
     dut->rx_valid_i = 0; dut->rx_sof_i = 0; dut->rx_eof_i = 0;
     dut->rx_err_i = 0; dut->rx_data_i = 0; dut->rx_ts_i = 0;
+    dut->rx_ts_stale_i = 0; dut->phc_step_eff_i = 0;
     dut->tx_ready_i = 1;
     ts_offer = false;
     drive_result_face();
@@ -9177,6 +9215,359 @@ class GptpEngineHarness {
            std::abs(static_cast<int32_t>(dut->pub_pdelay_ns_o) - 600) <= 1, 1);
     pd_turn = 21200;
     expect("#126 capable again after the kept ratio", p109_ready(), 1);
+  }
+
+  // ---- 70: milan-fpga #1337, a step between t2 and t3 of our answer -------
+  uint16_t p1337_seq = 0x7000;
+
+  std::vector<uint8_t> p1337_request(uint16_t seq) {
+    Frame f = ptp(0x2, seq, 0, 0x0000, 20);
+    f.u64(0); f.u16(0); f.ts(0);
+    f.b.resize(68);
+    return f.b;
+  }
+
+  //! how many frames of `type` with this sequence went out since `from`
+  unsigned p1337_sent(size_t from, int type, uint16_t seq) {
+    unsigned n = 0;
+    for (size_t i = from; i < txf.size(); i++)
+      n += type_of(txf[i]) == type && seq_of(txf[i]) == seq;
+    return n;
+  }
+
+  //! wait for our Pdelay_Resp to `seq` and return its index, or fail
+  size_t p1337_response(size_t from, uint16_t seq) {
+    for (int k = 0; k < 40000; k++) {
+      for (size_t i = from; i < txf.size(); i++)
+        if (type_of(txf[i]) == 0x3 && seq_of(txf[i]) == seq) return i;
+      tick();
+    }
+    expect("#1337 the request is answered", 0, 1);
+    return txf.size();
+  }
+
+  //! the turnaround on the wire of an answer that is complete
+  int64_t p1337_turn(size_t from, uint16_t seq) {
+    uint64_t t[2] = {0, 0};
+    for (size_t i = from; i < txf.size(); i++)
+      for (int k = 0; k < 2; k++)
+        if (type_of(txf[i]) == (k ? 0xA : 0x3) && seq_of(txf[i]) == seq)
+          t[k] = fld48(txf[i], 48) * 1000000000ull + fld32(txf[i], 54);
+    return static_cast<int64_t>(t[1] - t[0]);
+  }
+
+  //! one request, answered, with the PHC stepped `at` clocks after its first
+  //! octet, or before it. The result is offered 40 clocks after the frame
+  void p1337_exchange(int at) {
+    char n[120];
+    const uint16_t seq = ++p1337_seq;
+    const std::vector<uint8_t> req = p1337_request(seq);
+    const size_t from = txf.size();
+    withhold(0x3, seq);
+    if (at < 0) { foreign_step = true; tick(); run(4); }
+    const uint64_t begin = cyc;
+    const uint64_t t2 = phc();
+    dut->rx_ts_i = t2;
+    dut->rx_ts_stale_i = 0;
+    uint64_t launched = 0;
+    uint64_t taken = 0;
+    uint64_t stepped = 0;
+    size_t resp = 0;
+    for (unsigned c = 0; c < 6000; c++) {
+      if (at >= 0 && c == static_cast<unsigned>(at)) {
+        foreign_step = true;
+        stepped = cyc;
+      }
+      dut->rx_valid_i = c < req.size();
+      dut->rx_sof_i = c == 0;
+      dut->rx_eof_i = c + 1 == req.size();
+      dut->rx_data_i = c < req.size() ? req[c] : 0;
+      const uint64_t beats = ts_beats;
+      tick();
+      if (launched && !taken && ts_beats != beats) taken = cyc - 1;
+      if (!launched)
+        for (size_t i = from; i < txf.size(); i++)
+          if (type_of(txf[i]) == 0x3 && seq_of(txf[i]) == seq) {
+            launched = cyc;
+            resp = i;
+          }
+      if (launched && cyc == launched + 40) {
+        release_withheld(0x3, seq);
+        offer_result(phc(), seq, 0x3);
+      }
+    }
+    dut->rx_valid_i = 0; dut->rx_sof_i = 0; dut->rx_eof_i = 0;
+    snprintf(n, sizeof n, "#1337 step at %d: answered and stamped", at);
+    expect(n, launched && taken && resp < txf.size(), 1);
+    const bool crossed = at >= 0 && stepped >= begin && stepped < taken;
+    p1337_crossed += crossed;
+    p1337_taken = static_cast<int>(taken - begin);
+    snprintf(n, sizeof n, "#1337 step at %d: Follow_Ups sent", at);
+    expect(n, p1337_sent(from, 0xA, seq), crossed ? 0 : 1);
+    if (!crossed) {
+      snprintf(n, sizeof n, "#1337 step at %d: the turnaround is true", at);
+      const int64_t real = static_cast<int64_t>((launched + 40 - begin) * 500);
+      expect(n, std::llabs(p1337_turn(from, seq) - real) <= 1000, 1);
+    }
+  }
+  unsigned p1337_crossed = 0;
+  int p1337_taken = 0;         // the clock in which the result was taken
+
+  void withhold_the_answer_a_step_falls_into() {
+    expect("#1337 capable before the steps", p109_ready(), 1);
+    auto_txts = true;
+    //! every clock of the request, every seventh of the rest, and well past
+    //! the result
+    int last = 0;
+    for (int at = 0; at < 1200; at += (at < 80 ? 1 : 7)) {
+      const unsigned before = p1337_crossed;
+      p1337_exchange(at);
+      if (p1337_crossed != before) last = at;
+      //! the claim is free again: a request with no step beside it is whole
+      if (at % 50 == 0) p1337_exchange(-1);
+    }
+    expect("#1337 the sweep starts inside the exchange", p1337_crossed > 80, 1);
+    expect("#1337 the sweep ends after the result", last < 1100, 1);
+    p1337_exchange(-1);
+    //! the clock in which the engine takes the result, and its neighbours:
+    //! the time it takes there is from before the step
+    const int edge = p1337_taken;
+    for (int at = edge - 3; at <= edge + 3; at++) p1337_exchange(at);
+    expect("#1337 the result is always taken in one clock", p1337_taken, edge);
+  }
+
+  // ---- 71: milan-fpga #1337, the requests that wait, and many steps -------
+  void withhold_the_answers_of_waiting_requests() {
+    expect("#1337 capable before the waiting requests", p109_ready(), 1);
+    //! the parent held the frame while the PHC stepped, or it did not
+    for (const bool stale : {false, true}) {
+      const uint16_t seq = ++p1337_seq;
+      const size_t from = txf.size();
+      withhold(0x3, seq);
+      send_frame(p1337_request(seq), phc(), stale);
+      const size_t resp = p1337_response(from, seq);
+      deliver_result(resp, phc());
+      run(4000);
+      expect(stale ? "#1337 a step in the parent: Follow_Ups"
+                   : "#1337 no step in the parent: Follow_Ups",
+             p1337_sent(from, 0xA, seq), stale ? 0 : 1);
+    }
+    //! two requests with no clock between them, the first from before the
+    //! step: the second one's first octet comes before the first is queued
+    const uint16_t old_time = ++p1337_seq;
+    const uint16_t new_time = ++p1337_seq;
+    const size_t pair = txf.size();
+    withhold(0x3, old_time);
+    withhold(0x3, new_time);
+    send_frame(p1337_request(old_time), phc(), true);
+    send_frame(p1337_request(new_time), phc());
+    for (const uint16_t seq : {old_time, new_time}) {
+      const size_t resp = p1337_response(pair, seq);
+      deliver_result(resp, phc());
+      run(4000);
+      expect(seq == old_time ? "#1337 back to back, before the step: Follow_Ups"
+                             : "#1337 back to back, after the step: Follow_Ups",
+             p1337_sent(pair, 0xA, seq), seq == old_time ? 0 : 1);
+    }
+    //! any number of steps in one exchange: a count of them would wrap
+    for (const int steps : {1, 2, 3, 4, 8, 16, 64, 256}) {
+      char n[120];
+      const uint16_t seq = ++p1337_seq;
+      const size_t from = txf.size();
+      withhold(0x3, seq);
+      send_frame(p1337_request(seq), phc());
+      for (int k = 0; k < steps; k++) { foreign_step = true; tick(); }
+      const size_t resp = p1337_response(from, seq);
+      deliver_result(resp, phc());
+      run(4000);
+      snprintf(n, sizeof n, "#1337 %d steps in one exchange: Follow_Ups",
+               steps);
+      expect(n, p1337_sent(from, 0xA, seq), 0);
+    }
+    //! three requests before the step, one after it. Each waits for the
+    //! result of the one before it
+    const uint16_t first = p1337_seq + 1;
+    const size_t from = txf.size();
+    for (int k = 0; k < 4; k++) {
+      const uint16_t seq = ++p1337_seq;
+      withhold(0x3, seq);
+      if (k == 3) { foreign_step = true; tick(); }
+      send_frame(p1337_request(seq), phc());
+      run(100);
+    }
+    for (int k = 0; k < 4; k++) {
+      char n[120];
+      const uint16_t seq = static_cast<uint16_t>(first + k);
+      const size_t resp = p1337_response(from, seq);
+      deliver_result(resp, phc());
+      run(4000);
+      snprintf(n, sizeof n, "#1337 waiting request %d: Follow_Ups", k);
+      expect(n, p1337_sent(from, 0xA, seq), k == 3 ? 1 : 0);
+    }
+    expect("#1337 asCapable stands", dut->pub_flags_o & FL_ASCAP, FL_ASCAP);
+  }
+
+  // ---- 72: milan-fpga #1343, software sets our clock in our own exchange --
+  //! clocks from the request's first octet to its answer's, 10 ms: there a
+  //! ratio that is wrong by 400 ppm moves the delay by 2 us
+  static constexpr int P1343_RESP = 20000;
+  static constexpr int P1343_FU = P1343_RESP + 200;
+  static constexpr int P1343_FU_LAST = P1343_FU + 67;
+  static constexpr int P1343_END = P1343_FU + 1200;
+  //! the clock in which the engine saves the exchange's pair of times, from
+  //! which the next rate window starts: a settime in it must still count
+  static constexpr int P1343_SAVE = P1343_FU_LAST + 159;
+  static constexpr int P1343_NEVER = -1;
+  int64_t p1343_set = 0;               // the sum of the settimes, ns
+  int64_t p1343_kept = 0;              // the delay of the last measurement
+  int64_t p1343_ppm = 100;             // the neighbor's rate beside ours
+  int64_t p1343_ahead = 5000000;       // the neighbor's clock less ours, ns
+
+  int64_t p1343_peer(int64_t t) {
+    return t + t * p1343_ppm / 1000000 + p1343_ahead;
+  }
+
+  std::vector<uint8_t> p1343_answer(int type, uint16_t seq, uint64_t t) {
+    Frame f = ptp(type, seq, 0, type == 0x3 ? 0x0200 : 0x0000, 20);
+    f.ts(t); f.u64(OUR_CID); f.u16(1);
+    f.b.resize(68);
+    return f.b;
+  }
+
+  //! Drive octet `k` of a received frame; its arrival time at the first one
+  void p1343_octet(const std::vector<uint8_t> &f, int k) {
+    const bool on = k >= 0 && k < static_cast<int>(f.size());
+    dut->rx_valid_i = on;
+    dut->rx_sof_i = k == 0;
+    dut->rx_eof_i = on && k + 1 == static_cast<int>(f.size());
+    dut->rx_data_i = on ? f[static_cast<size_t>(k)] : 0;
+    if (k != 0) return;
+    dut->rx_ts_i = phc();
+    dut->rx_ts_stale_i = 0;
+  }
+
+  //! The next exchange of our own, with a neighbor whose clock runs as ours
+  //! would without the settimes, over a link of `d` ns. The PHC is set by
+  //! `step` ns, `at` clocks after the request's first octet. With `late`
+  //! the request's own time comes that many clocks after the first octet
+  //! instead of at once. True if the exchange ran
+  bool p1343_exchange(int64_t d, int at, int64_t step, int late = 0) {
+    for (int k = 0; k < 4000000 && !(cur.size() == 15 && in_tx &&
+                                     type_of(cur) == 0x2); k++)
+      tick();
+    const size_t req = txf.size();
+    const uint64_t first = cur_sof;
+    std::vector<uint8_t> resp;
+    std::vector<uint8_t> fu;
+    int64_t t1 = 0;
+    uint64_t held = 0;
+    for (int c = static_cast<int>(cyc - first); c < P1343_END;
+         c = static_cast<int>(cyc - first)) {
+      const int64_t set = p1343_set;
+      if (c == P1343_RESP && t1 != 0) {
+        const int64_t t4 = static_cast<int64_t>(phc()) - set;
+        const uint16_t seq = seq_of(txf[req]);
+        resp = p1343_answer(0x3, seq,
+                            static_cast<uint64_t>(p1343_peer(t1 + d)));
+        fu = p1343_answer(0xA, seq, static_cast<uint64_t>(p1343_peer(t4 - d)));
+      }
+      if (late && in_tx && cur.size() == 46) withhold(0x2, seq_of(cur));
+      if (late && txf.size() > req && held == 0) {
+        held = phc();
+        t1 = static_cast<int64_t>(held) - set;
+      }
+      if (late && c == late) {
+        release_withheld();
+        offer_result(held, seq_of(txf[req]), 0x2);
+      }
+      p1343_octet(c < P1343_FU ? resp : fu,
+                  c - (c < P1343_FU ? P1343_RESP : P1343_FU));
+      if (c == at) {
+        foreign_step_ns = step;
+        foreign_step = true;
+        p1343_set += step;
+      }
+      tick();
+      if (t1 == 0 && txf.size() > req && txns[req] != 0)
+        t1 = static_cast<int64_t>(txns[req]) - set;
+    }
+    return !fu.empty();
+  }
+
+  int64_t p1343_delay() {
+    return static_cast<int32_t>(dut->pub_pdelay_ns_o);
+  }
+
+  //! An exchange no settime falls into measures its own link
+  void p1343_measures(const char *after, int64_t d) {
+    char n[160];
+    snprintf(n, sizeof n, "#1343 after %s: the exchange runs", after);
+    expect(n, p1343_exchange(d, P1343_NEVER, 0), 1);
+    snprintf(n, sizeof n, "#1343 after %s: the delay is measured", after);
+    expect(n, std::llabs(p1343_delay() - d) <= 1, 1);
+    snprintf(n, sizeof n, "#1343 after %s: asCapable", after);
+    expect(n, dut->pub_flags_o & FL_ASCAP, FL_ASCAP);
+    p1343_kept = p1343_delay();
+  }
+
+  void keep_the_delay_across_our_own_settime() {
+    char n[160];
+    bring_the_engine_out_of_reset();
+    txts_idx(our_req_idx, T1);
+    auto_txts = true;
+    pd_mode = PD_OFF;
+    expect("#1343 a first exchange runs",
+           p1343_exchange(600, P1343_NEVER, 0), 1);
+    p1343_measures("two good exchanges", 600);
+    //! one settime in each of nine exchanges in a row: were they lost
+    //! responses, the fifth would clear asCapable
+    const struct { int at; int64_t ns; } in[] = {
+        {16, 500}, {60, -500}, {90, 2000}, {5000, -500},
+        {P1343_RESP - 1, 500}, {P1343_RESP + 1, 100000}, {P1343_FU - 1, 500},
+        {P1343_FU + 1, 400000}, {P1343_FU_LAST, -500}};
+    for (const auto &i : in) {
+      snprintf(n, sizeof n, "#1343 settime at %d: the exchange runs", i.at);
+      expect(n, p1343_exchange(640, i.at, i.ns), 1);
+      snprintf(n, sizeof n, "#1343 settime at %d: the delay stays", i.at);
+      expect(n, static_cast<uint32_t>(p1343_delay()),
+             static_cast<uint32_t>(p1343_kept));
+      snprintf(n, sizeof n, "#1343 settime at %d: asCapable stays", i.at);
+      expect(n, dut->pub_flags_o & FL_ASCAP, FL_ASCAP);
+    }
+    p1343_measures("nine settimes", 620);
+    //! the time of our request comes after the Follow_Up, and the settime
+    //! before it: the exchange ends with that time
+    for (const int at : {0, 5000, P1343_FU + 300}) {
+      snprintf(n, sizeof n, "#1343 a late t1, settime at %d: it runs", at);
+      expect(n, p1343_exchange(640, at ? at : P1343_NEVER, 500, P1343_FU + 400),
+             1);
+      snprintf(n, sizeof n, "#1343 a late t1, settime at %d: the delay", at);
+      if (at == 0) p1343_kept = p1343_delay();
+      expect(n, at ? p1343_delay() == p1343_kept
+                   : std::llabs(p1343_delay() - 640) <= 1, 1);
+    }
+    //! a settime after the Follow_Up: before, while and after the engine
+    //! judges the exchange, which has all its times. It may count or not.
+    //! Every twelfth clock, and each one around the saving of the pair
+    for (int at = P1343_FU_LAST + 1; at <= P1343_FU_LAST + 192;
+         at += at >= P1343_SAVE - 7 && at < P1343_SAVE + 6 ? 1 : 12) {
+      const int64_t step = at % 2 ? 400000 : -400000;
+      const int64_t d = p1343_kept > 610 ? 600 : 620;
+      snprintf(n, sizeof n, "#1343 settime at %d: the exchange runs", at);
+      expect(n, p1343_exchange(d, at, step), 1);
+      snprintf(n, sizeof n, "#1343 settime at %d: a true delay", at);
+      expect(n, p1343_delay() == p1343_kept ||
+                    std::llabs(p1343_delay() - d) <= 1, 1);
+      snprintf(n, sizeof n, "a settime at %d", at);
+      p1343_measures(n, d == 600 ? 620 : 600);
+    }
+    //! the rate is measured again after them all: with the ratio of before,
+    //! 200 ppm less would show as a delay that is wrong by 1 us
+    const int64_t now = static_cast<int64_t>(phc()) - p1343_set;
+    const int64_t before = p1343_peer(now);
+    p1343_ppm = -100;
+    p1343_ahead += before - p1343_peer(now);
+    p1343_measures("a new rate of the neighbor", 600);
   }
 };
 

@@ -87,6 +87,7 @@ Keep every input synchronous to `clk_i`.
 | `rx_eof_i` | Input | Marks the final byte |
 | `rx_err_i` | Input | Refuses the frame from any byte |
 | `rx_ts_i[63:0]` | Input | Stable during the SOF transfer |
+| `rx_ts_stale_i` | Input | At SOF: the PHC stepped since `rx_ts_i` was taken |
 
 Parent sends preclassified `0x88F7` frames.
 
@@ -198,6 +199,32 @@ A lost response result leaves that pairing untouched.
 
 Current microcode reads no generation field.
 
+### Reset and other clocks
+
+Return one result per launched frame, lost ones included.
+
+A missing result blocks the next answer.
+
+Reset the parent's stores of times together with the engine.
+
+After a reset, never return a result from before it.
+
+The engine cannot tell it from a new one.
+
+The same holds across a port disable.
+
+Return every owed result before the port is enabled again.
+
+A later one can time a new answer wrongly.
+
+That needs the same `sequenceId` in both requests.
+
+milan-fpga's gPTP plane does not guarantee this yet.
+
+[milan-fpga issue #1347](https://github.com/kebag-logic/milan-fpga/issues/1347) records the gap.
+
+Cross times from another clock by handshake or FIFO.
+
 ## Transmit admission credit
 
 | Signal | Direction | Contract |
@@ -292,6 +319,10 @@ A change made while reset is held is not seen.
 | `phc_step_o[63:0]` | Carries signed phase adjustment nanoseconds |
 | `phc_slew_active_o` | Registered level covering transient policy correction |
 
+| Input | Meaning |
+|---|---|
+| `phc_step_eff_i` | High in the clock at whose end the PHC steps |
+
 Treat each write-enable as a pulse.
 
 Apply its data during that cycle.
@@ -328,7 +359,7 @@ Each step pulse is exactly one phase step.
 
 ### Peer delay across a phase step
 
-A servo step invalidates the crossing rate-estimation history.
+Any step, whoever asked, invalidates the crossing rate-estimation history.
 It retains the last valid ratio and link delay.
 The next clean exchange seeds a new rate window.
 A complete overlapping exchange still proves peer liveness.
@@ -350,6 +381,66 @@ Its real-counter regression uses an independent peer LocalClock.
 The parent integration test checks media and public counters.
 
 Count step pulses to count phase steps.
+
+### Our answer across a phase step
+
+Pdelay_Resp carries t2, and its Follow_Up carries t3.
+
+Their difference is wrong when the PHC steps in between.
+
+The neighbour cannot see that and computes a wrong delay.
+
+The engine therefore sends no Pdelay_Resp_Follow_Up for such an answer.
+
+The neighbour counts one lost response.
+
+Its next request is answered again.
+
+The parent has three duties:
+
+- Raise `phc_step_eff_i` for every step, whoever asked for it.
+- Mark each waiting ingress time when the PHC steps.
+- Return the mark with its time, as `rx_ts_stale_i`.
+
+milan-fpga's gPTP plane keeps these duties.
+
+A parent may read the PHC through a register.
+
+The stored time is then some clocks old.
+
+A copy in another clock is old as well.
+
+Mark steps from the clock when the PHC held it.
+
+The clock that stores the time is too late.
+
+When in doubt, mark the time.
+
+That costs one lost response, never a wrong delay.
+
+Tied inputs are not reported:
+
+| Tied to 0 | Effect |
+|---|---|
+| Both | Any step can spoil our answer, without a sign |
+| Only `rx_ts_stale_i` | Steps are missed while a frame waits in the parent |
+| Only `phc_step_eff_i` | Steps are missed once the frame has arrived |
+
+Without `phc_step_eff_i` our own exchange misses a settime.
+
+A step takes effect at the end of its clock.
+
+A time taken in that clock is therefore marked too.
+
+The engine itself watches from the first octet on.
+
+A step ahead of the arrival changes nothing.
+
+A step between launch and result also refuses the answer.
+
+Any number of steps counts as one.
+
+[milan-fpga issue #1337](https://github.com/kebag-logic/milan-fpga/issues/1337) records this rule.
 
 ### Step versus slew policy
 
@@ -1198,6 +1289,10 @@ So a turnaround within Milan's bound is never counted lost.
 - Drive portEnabled from the effective link.
 - Apply PHC pulses once.
 - Count each step pulse as one step.
+- Report every PHC step.
+- Mark each waiting ingress time at a PHC step.
+- Return one result per launched frame.
+- Reset the time stores with the engine.
 - Align the slew level with effective rate changes.
 - Derive addend envelopes from the generator clock.
 - Capture publication only on commit.

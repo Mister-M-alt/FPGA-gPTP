@@ -110,6 +110,7 @@ class TsnGenHarness {
       txns[auto_pend] = ns;
       auto_pend = -1;
     }
+    dut->phc_step_eff_i = dut->phc_step_we_o;  // the PHC takes it at once
     dut->clk_i = 0; dut->eval();
     // the result face is valid/ready: hold the offer until the engine takes
     // it on an accepted beat, never for one edge (FPGA-gPTP #31)
@@ -132,6 +133,7 @@ class TsnGenHarness {
 
   void send_frame(const std::vector<uint8_t> &bytes, uint64_t rx_ts) {
     dut->rx_ts_i = rx_ts;
+    dut->rx_ts_stale_i = 0;
     for (size_t i = 0; i < bytes.size(); i++) {
       dut->rx_valid_i = 1;
       dut->rx_data_i = bytes[i];
@@ -207,6 +209,7 @@ class TsnGenHarness {
     dut->rst_n = 0;
     dut->rx_valid_i = 0; dut->rx_sof_i = 0; dut->rx_eof_i = 0;
     dut->rx_err_i = 0; dut->rx_data_i = 0; dut->rx_ts_i = 0;
+    dut->rx_ts_stale_i = 0; dut->phc_step_eff_i = 0;
     dut->tx_ready_i = 1;
     dut->txts_valid_i = 0; dut->txts_ns_i = 0; dut->txts_seq_i = 0;
     dut->txts_type_i = 0; dut->txts_ok_i = 0; dut->txts_gen_i = 0;

@@ -135,11 +135,15 @@ module bench_arty_top (
   // RX SFD timestamp: latch PHC on the synchronized toggle edge
   logic rxsfd_q1_r, rxsfd_q2_r, rxsfd_q3_r;
   logic [63:0] rxts_r;
+  logic        rxts_stale_r;         //! the PHC has stepped since
   always_ff @(posedge clk100_i) begin : rxts
     rxsfd_q1_r <= rx_sfd_tgl_w;
     rxsfd_q2_r <= rxsfd_q1_r;
     rxsfd_q3_r <= rxsfd_q2_r;
-    if (rxsfd_q2_r != rxsfd_q3_r) rxts_r <= phc_ns_w;
+    if (rxsfd_q2_r != rxsfd_q3_r) begin
+      rxts_r <= phc_ns_w;
+      rxts_stale_r <= phc_step_we_w;
+    end else if (phc_step_we_w) rxts_stale_r <= 1'b1;
   end
 
   logic [15:0] rxf_cnt_r;
@@ -273,6 +277,7 @@ module bench_arty_top (
       .rx_eof_i           (rxf_data_w[9]),
       .rx_err_i           (rxf_data_w[10]),
       .rx_ts_i            (rxts_r),
+      .rx_ts_stale_i      (rxts_stale_r),
       .tx_valid_o         (txe_v_w),
       .tx_data_o          (txe_d_w),
       .tx_sof_o           (txe_sof_w),
@@ -297,6 +302,7 @@ module bench_arty_top (
       .phc_addend_o       (phc_add_w),
       .phc_step_we_o      (phc_step_we_w),
       .phc_step_o         (phc_step_w),
+      .phc_step_eff_i     (phc_step_we_w),
       .phc_slew_active_o (),
       .pub_gm_id_o        (pub_gm_w),
       .pub_parent_id_o    (pub_parent_w),

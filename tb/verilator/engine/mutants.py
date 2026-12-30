@@ -96,6 +96,7 @@ from p107_mutants import P107_MUTATIONS  # noqa: E402
 from p109_mutants import P109_MUTATIONS  # noqa: E402
 from p116_mutants import P116_MUTATIONS  # noqa: E402
 from p126_mutants import P126_MUTATIONS  # noqa: E402
+from p1337_mutants import P1337_MUTATIONS  # noqa: E402
 from path_mutants import PATH_MUTATIONS  # noqa: E402
 
 #: the RTL the suite builds, in the order the Makefile lists it
@@ -546,6 +547,7 @@ MUTATIONS = [
     *P109_MUTATIONS,                                  # #109: p109_mutants.py
     *P116_MUTATIONS,                                  # #116: p116_mutants.py
     *P126_MUTATIONS,                                  # #126: p126_mutants.py
+    *P1337_MUTATIONS,                                 # milan-fpga #1337, #1343: p1337_mutants.py
     ("dispatch ignores a busy serializer", "top/KL_gptp_engine.sv",
      "                 disp_ready_w && ser_idle_w && !disp_valid_r;",
      "                 disp_ready_w && !disp_valid_r;",
@@ -698,7 +700,7 @@ def named_verdict(answer: str, breaks: str, output: str,
     if breaks.startswith(("#82 ", "#84 ", "#85 ", "#87 ", "#88 ", "#89 ",
                           "#90 ", "#91 ", "#94 ", "#100 ", "#106 ", "#107 ",
                           "#109 ", "#116 ", "#120 ", "#126 ",
-                          P1_PREFIX)) and answer == "caught":
+                          "#1337 ", "#1343 ", P1_PREFIX)) and answer == "caught":
         failed = [line for line in output.splitlines()
                   if line.startswith("FAIL ")]
         missed = [want for want in breaks.split(" | ")
